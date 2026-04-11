@@ -34,6 +34,7 @@ from parser import PDFParser, ParsedChunk
 
 PARSED_JSONL_PATH = PARSED_DATA_DIR / "parsed_chunks.jsonl"
 INDEX_METADATA_PATH = INDEX_DIR / "faiss_metadata.json"
+INDEX_EMBEDDINGS_PATH = INDEX_DIR / "faiss_embeddings.npy"
 
 
 @dataclass
@@ -265,13 +266,18 @@ class IngestPipeline:
         说明：
             1. 当前使用 IndexFlatIP，适合中小规模项目，简单稳定；
             2. 因为 embedding 已经归一化，所以内积可作为相似度分数；
-            3. 如果后续数据规模变大，可以再升级成 IVF、HNSW 等更复杂索引结构。
+            3. 如果后续数据规模变大，可以再升级成 IVF、HNSW 等更复杂索引结构；
+            4. embeddings 会保存到 faiss_embeddings.npy，用于 MMR 计算。
         """
         if not indexed_chunks:
             raise ValueError("indexed_chunks 为空，无法建立索引")
 
         texts = [chunk.content for chunk in indexed_chunks]
         embeddings = self.embed_texts(texts)
+
+        # 保存 embeddings 以便后续 MMR 使用
+        np.save(str(INDEX_EMBEDDINGS_PATH), embeddings)
+        print(f"Embeddings 已保存到: {INDEX_EMBEDDINGS_PATH}")
 
         embedding_dim = embeddings.shape[1]
         index = faiss.IndexFlatIP(embedding_dim)
@@ -330,6 +336,19 @@ class IngestPipeline:
 
         print(f"加载成功：索引包含 {index.ntotal} 个向量，{len(indexed_chunks)} 个 chunk")
         return index, indexed_chunks
+
+    def load_embeddings(self) -> np.ndarray:
+        """
+        加载保存的 embeddings。
+
+        返回：
+            shape 为 (N, D) 的 numpy 数组。
+        """
+        if not INDEX_EMBEDDINGS_PATH.exists():
+            raise FileNotFoundError(f"embeddings 文件不存在：{INDEX_EMBEDDINGS_PATH}，请重建索引")
+        embeddings = np.load(str(INDEX_EMBEDDINGS_PATH))
+        print(f"加载 embeddings: shape={embeddings.shape}")
+        return embeddings
 
     def save_metadata(self, indexed_chunks: list[IndexedChunk], output_path: str | Path) -> None:
         """

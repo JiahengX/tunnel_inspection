@@ -9,6 +9,7 @@ PARSED_DATA_DIR = DATA_DIR / "parsed"
 INDEX_DIR = DATA_DIR / "index"
 
 FAISS_INDEX_PATH = INDEX_DIR / "faiss.index"
+INDEX_EMBEDDINGS_PATH = INDEX_DIR / "faiss_embeddings.npy"
 
 # 文档处理
 PDF_GLOB = "*.pdf"
@@ -27,10 +28,14 @@ VECTOR_DB_TYPE = "faiss"
 REBUILD_INDEX = False
 
 # 检索配置
-TOP_K = 5
+TOP_K = 15
 
 USE_RERANK = False
 RERANK_MODEL_NAME = "BAAI/bge-reranker-base"
+
+# MMR（最大边际相关性）配置
+USE_MMR = True                    # 是否启用 MMR
+MMR_LAMBDA = 0.7                 # 相似度权重 [0, 1]，接近1=更注重相关性，接近0=更注重多样性
 
 # 输出结构（定义 / 严重程度 / 解决方案）
 OUTPUT_SCHEMA = {
