@@ -102,7 +102,17 @@ class IngestPipeline:
             一个二元组：
                 - FAISS 索引对象
                 - 与索引一一对应的 IndexedChunk 列表
+
+        说明：
+            1. 如果 FAISS_INDEX_PATH 存在且 REBUILD_INDEX=False，直接加载现有索引；
+            2. 否则执行完整的解析→切分→向量化→建索引流程。
         """
+        if FAISS_INDEX_PATH.exists() and not REBUILD_INDEX:
+            print(f"检测到已有索引文件：{FAISS_INDEX_PATH}")
+            print("当前 REBUILD_INDEX=False，直接加载现有索引")
+            return self.load_existing_index()
+
+        print("开始重建索引...")
         parsed_chunks = self.parser.parse_all_pdfs()
         self.parser.save_to_jsonl(parsed_chunks, PARSED_JSONL_PATH)
 
@@ -260,10 +270,6 @@ class IngestPipeline:
         if not indexed_chunks:
             raise ValueError("indexed_chunks 为空，无法建立索引")
 
-        if FAISS_INDEX_PATH.exists() and not REBUILD_INDEX:
-            print(f"检测到已有索引文件：{FAISS_INDEX_PATH}")
-            print("当前 REBUILD_INDEX=False，将直接覆盖写入新的索引结果")
-
         texts = [chunk.content for chunk in indexed_chunks]
         embeddings = self.embed_texts(texts)
 
@@ -272,6 +278,58 @@ class IngestPipeline:
         index.add(embeddings)
 
         return index
+
+    def load_metadata(self, metadata_path: str | Path) -> list[IndexedChunk]:
+        """
+        从 metadata 文件加载 IndexedChunk 列表。
+
+        参数：
+            metadata_path: metadata 文件路径。
+
+        返回：
+            加载的 IndexedChunk 列表。
+        """
+        metadata_path = Path(metadata_path)
+        if not metadata_path.exists():
+            raise FileNotFoundError(f"metadata 文件不存在：{metadata_path}")
+
+        with metadata_path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        indexed_chunks = []
+        for item in data:
+            # 将字典转换回 IndexedChunk 对象
+            chunk = IndexedChunk(
+                chunk_id=item["chunk_id"],
+                doc_id=item["doc_id"],
+                source=item["source"],
+                page=item["page"],
+                content_type=item["content_type"],
+                content=item["content"],
+                metadata=item["metadata"]
+            )
+            indexed_chunks.append(chunk)
+
+        return indexed_chunks
+
+    def load_existing_index(self) -> tuple[faiss.Index, list[IndexedChunk]]:
+        """
+        加载现有的 FAISS 索引和 metadata。
+
+        返回：
+            二元组：(FAISS 索引对象, IndexedChunk 列表)
+        """
+        if not FAISS_INDEX_PATH.exists():
+            raise FileNotFoundError(f"索引文件不存在：{FAISS_INDEX_PATH}")
+        if not INDEX_METADATA_PATH.exists():
+            raise FileNotFoundError(f"metadata 文件不存在：{INDEX_METADATA_PATH}")
+
+        print(f"加载现有索引：{FAISS_INDEX_PATH}")
+        index = faiss.read_index(str(FAISS_INDEX_PATH))
+        indexed_chunks = self.load_metadata(INDEX_METADATA_PATH)
+
+        print(f"加载成功：索引包含 {index.ntotal} 个向量，{len(indexed_chunks)} 个 chunk")
+        return index, indexed_chunks
 
     def save_metadata(self, indexed_chunks: list[IndexedChunk], output_path: str | Path) -> None:
         """

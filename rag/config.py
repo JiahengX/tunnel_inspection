@@ -44,8 +44,10 @@ TABLE_PARSE_MODE = "structured"
 TABLE_TO_TEXT = True
 
 # 大模型配置
-LLM_MODEL_NAME = "qwen-plus"
+LLM_MODEL_NAME = "deepseek-chat"
 LLM_TEMPERATURE = 0.3
 
 # 调试模式
 DEBUG = True
+
+

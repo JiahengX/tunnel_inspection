@@ -183,3 +183,8 @@ cython_debug/
 .DS_Store
 
 data/
+.claude/
+
+# API 密钥配置文件 - 请勿提交
+rag/config_api.py
+config_api.py

@@ -148,10 +148,12 @@ class PDFParser:
                 row = row[: len(headers)]
 
             kv_pairs = []
-            for header, value in zip(headers, row):
-                header = header.strip() or f"字段{len(kv_pairs) + 1}"
+            cleaned_headers = []
+            for col_index, (header, value) in enumerate(zip(headers, row), start=1):
+                cleaned_header = header.strip() or f"字段{col_index}"
+                cleaned_headers.append(cleaned_header)
                 value = value.strip()
-                kv_pairs.append(f"{header}: {value}")
+                kv_pairs.append(f"{cleaned_header}: {value}")
 
             content = "；".join(kv_pairs)
             if not content.strip("； "):
@@ -171,7 +173,7 @@ class PDFParser:
                         "type": "table",
                         "table_index": table_index,
                         "row_index": row_index,
-                        "headers": headers,
+                        "headers": cleaned_headers,
                     },
                 )
             )
