@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Any, Optional
 from dataclasses import dataclass
 
@@ -8,7 +7,6 @@ from config import (
     LLM_MODEL_NAME,
     LLM_TEMPERATURE,
     TOP_K,
-    OUTPUT_SCHEMA,
     DEBUG,
 )
 from retrieve import Retriever, RetrievedChunk
@@ -114,7 +112,7 @@ class QASystem:
         print(f"LLM 客户端初始化完成，模型: {self.model_name}")
         return client
 
-    def build_prompt(self, query: str, contexts: list[RetrievedChunk]) -> str:
+    def build_prompt(self, query: str, contexts: list[RetrievedChunk]) -> tuple[str, str]:
         """
         构建 LLM prompt。
 
@@ -123,21 +121,22 @@ class QASystem:
             contexts: 检索到的相关上下文。
 
         返回：
-            完整的 prompt 字符串。
+            一个二元组：
+            - system_instruction: 系统级指令
+            - prompt: 用户消息内容（上下文 + 问题）
         """
         # 1. 系统指令
         system_instruction = """你是一个专业的隧道病害检测专家，根据提供的标准文档回答问题。
 
 要求：
-1. 仅使用提供的上下文信息回答问题，不要编造信息
-2. 如果上下文没有相关信息，如实回答"根据提供的资料，没有找到相关信息"
-3. 答案应准确、专业、简洁
-4. 如果涉及病害，请按照以下结构输出：
+1. 仅使用提供的上下文信息回答问题，不要编造信息。
+2. 如果上下文没有相关信息，如实回答“根据提供的资料，没有找到相关信息”。
+3. 答案应准确、专业、简洁。
+4. 如果涉及病害，请尽量按照以下结构组织答案：
    - 定义：病害的基本定义和特征
    - 严重程度：根据标准判断的严重程度等级
    - 解决方案：推荐的修复和处理方案
-
-请仔细阅读以下上下文："""
+"""
 
         # 2. 格式化上下文
         context_parts = []
@@ -152,8 +151,8 @@ class QASystem:
         # 3. 用户查询
         user_query = f"问题：{query}"
 
-        # 4. 完整 prompt
-        prompt = f"""{system_instruction}
+        # 4. 完整 prompt（仅包含上下文和用户问题）
+        prompt = f"""以下是检索到的参考资料：
 
 {contexts_text}
 
@@ -161,14 +160,15 @@ class QASystem:
 
 请根据以上信息回答问题："""
 
-        return prompt
+        return system_instruction, prompt
 
-    def call_llm(self, prompt: str) -> str:
+    def call_llm(self, prompt: str, system_instruction: str) -> str:
         """
         调用 LLM 生成答案。
 
         参数：
-            prompt: 完整的 prompt。
+            prompt: 用户消息内容（上下文 + 问题）。
+            system_instruction: 系统级指令。
 
         返回：
             LLM 生成的文本。
@@ -177,7 +177,7 @@ class QASystem:
             response = self.llm_client.chat.completions.create(
                 model=self.model_name,
                 messages=[
-                    {"role": "system", "content": "你是一个专业的隧道病害检测专家。"},
+                    {"role": "system", "content": system_instruction},
                     {"role": "user", "content": prompt}
                 ],
                 temperature=self.temperature,
@@ -259,12 +259,12 @@ class QASystem:
             print(f"检索到 {len(contexts)} 个相关上下文")
 
         # 2. 构建 prompt
-        prompt = self.build_prompt(query, contexts)
+        system_instruction, prompt = self.build_prompt(query, contexts)
         if DEBUG:
             print(f"Prompt 长度：{len(prompt)} 字符")
 
         # 3. 调用 LLM
-        raw_answer = self.call_llm(prompt)
+        raw_answer = self.call_llm(prompt, system_instruction)
 
         # 4. 提取结构化输出
         structured_output = self.extract_structured_output(raw_answer)
