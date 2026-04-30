@@ -33,6 +33,7 @@ class TaskPromptProcessor(nn.Module):
         task_vocab_size: int = 5,
         fusion_num_heads: int = 8,
         dropout: float = 0.1,
+        gate_init: float = 0.0,
     ):
         """
         Args:
@@ -40,11 +41,13 @@ class TaskPromptProcessor(nn.Module):
             task_vocab_size: 任务词汇表大小（病害类别数）
             fusion_num_heads: 融合层的注意力头数
             dropout: dropout比率
+            gate_init: gate 的初始化值
         """
         super().__init__()
         self.embed_dim = embed_dim
         self.task_vocab_size = 4  # 4类病害：Crack/Spalling/Water stain/exposed rebar
         self.fusion_num_heads = fusion_num_heads
+        self.gate_init = gate_init
 
         # 任务嵌入层 - 将病害类别编码为向量
         self.task_embedding = nn.Embedding(self.task_vocab_size, embed_dim)
@@ -63,7 +66,7 @@ class TaskPromptProcessor(nn.Module):
         self.fusion_dropout = nn.Dropout(dropout)
 
         # 门控机制 - 控制任务知识注入的强度
-        self.gate = nn.Parameter(torch.zeros(1))
+        self.gate = nn.Parameter(torch.full((1,), gate_init))
 
         # 初始化任务嵌入
         self._init_task_embeddings()
@@ -156,6 +159,7 @@ class TaskPromptProcessorConfig:
     DEFAULT_TASK_VOCAB_SIZE = 4  # 4类病害
     DEFAULT_FUSION_NUM_HEADS = 8
     DEFAULT_DROPOUT = 0.1
+    DEFAULT_GATE_INIT = 0.0
 
     @classmethod
     def from_dict(cls, config: dict) -> dict:
@@ -165,4 +169,5 @@ class TaskPromptProcessorConfig:
             "task_vocab_size": cls.DEFAULT_TASK_VOCAB_SIZE,  # 固定为4
             "fusion_num_heads": config.get("fusion_num_heads", cls.DEFAULT_FUSION_NUM_HEADS),
             "dropout": config.get("dropout", cls.DEFAULT_DROPOUT),
+            "gate_init": config.get("gate_init", cls.DEFAULT_GATE_INIT),
         }

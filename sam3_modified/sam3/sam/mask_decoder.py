@@ -111,7 +111,7 @@ class MaskDecoder(nn.Module):
         self.use_task_prompt = False  # 默认关闭，需手动启用
         self.task_prompt_processor: Optional[TaskPromptProcessor] = None
 
-    def enable_task_prompt(self, embed_dim: int = 256):
+    def enable_task_prompt(self, embed_dim: int = 256, gate_init: float = 0.0):
         """启用任务提示处理器"""
         self.use_task_prompt = True
         self.task_prompt_processor = TaskPromptProcessor(
@@ -119,6 +119,7 @@ class MaskDecoder(nn.Module):
             task_vocab_size=4,  # 4类病害
             fusion_num_heads=8,
             dropout=0.1,
+            gate_init=gate_init,
         )
 
     def forward(
@@ -130,6 +131,7 @@ class MaskDecoder(nn.Module):
         multimask_output: bool,
         repeat_image: bool,
         high_res_features: Optional[List[torch.Tensor]] = None,
+        task_ids: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Predict masks given image and prompt embeddings.
@@ -154,6 +156,7 @@ class MaskDecoder(nn.Module):
             dense_prompt_embeddings=dense_prompt_embeddings,
             repeat_image=repeat_image,
             high_res_features=high_res_features,
+            task_ids=task_ids,
         )
 
         # Select the correct mask or masks for output
