@@ -189,6 +189,5 @@ data/
 rag/config_api.py
 config_api.py
 
-sam3_origin/
+sam1_origin/
 
-sam3_modified/decoder_modify_plan.md
