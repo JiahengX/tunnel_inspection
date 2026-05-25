@@ -190,4 +190,5 @@ rag/config_api.py
 config_api.py
 
 sam1_origin/
-
+checkpoints/
+outputs/
