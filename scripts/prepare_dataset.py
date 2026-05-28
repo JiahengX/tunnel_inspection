@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-DEFECT_LABELS = ("Crack", "Spalling", "Water stain", "exposed rebar")
+DEFECT_LABELS = ("Crack", "Spalling", "Water stain")
 SPLIT_NAMES = ("train", "val", "test")
 
 

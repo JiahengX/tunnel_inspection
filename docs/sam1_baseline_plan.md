@@ -48,8 +48,7 @@ data/original_data/
 DEFECT_LABELS = {
     "Crack",
     "Spalling",
-    "Water stain",
-    "exposed rebar"
+    "Water stain"
 }
 
 其他 label 全部忽略。
@@ -60,7 +59,7 @@ DEFECT_LABELS = {
 
 完成：
 
-1. 过滤四类病害
+1. 过滤三类病害
 2. 统计标签分布
 3. 绘制柱状图
 4. 划分 train / val / test
@@ -119,7 +118,6 @@ basename 对应。
 Crack  
 Spalling  
 Water stain  
-exposed rebar
 
 规则：
 

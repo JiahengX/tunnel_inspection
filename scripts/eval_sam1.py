@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 
-DEFECT_LABELS = {"Crack", "Spalling", "Water stain", "exposed rebar"}
+DEFECT_LABELS = {"Crack", "Spalling", "Water stain"}
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
