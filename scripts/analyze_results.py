@@ -15,7 +15,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
-DEFECT_LABELS = ("Crack", "Spalling", "Water stain", "exposed rebar")
+DEFECT_LABELS = ("Crack", "Spalling", "Water stain")
 REQUIRED_COLUMNS = (
     "image_name",
     "json_name",
