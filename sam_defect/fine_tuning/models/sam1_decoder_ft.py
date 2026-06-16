@@ -8,6 +8,11 @@ from pathlib import Path
 import torch
 from torch import nn
 
+from sam_defect.fine_tuning.modules.bottleneck_adapter import (
+    adapter_parameters,
+    attach_bottleneck_adapters,
+)
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -28,7 +33,7 @@ def import_sam_registry():
 
 
 class Sam1DecoderFineTuner(nn.Module):
-    """Train only SAM1 mask decoder while keeping encoders frozen."""
+    """Train only bottleneck adapters inserted into SAM1 mask decoder."""
 
     def __init__(
         self,
@@ -39,8 +44,9 @@ class Sam1DecoderFineTuner(nn.Module):
         super().__init__()
         sam_model_registry = import_sam_registry()
         self.sam = sam_model_registry[model_type](checkpoint=str(sam_checkpoint))
+        attach_bottleneck_adapters(self.sam.mask_decoder)
         self.sam.to(device=device)
-        self.freeze_non_decoder()
+        self.freeze_for_adapter_training()
 
     @property
     def device(self) -> torch.device:
@@ -50,17 +56,15 @@ class Sam1DecoderFineTuner(nn.Module):
     def mask_decoder(self) -> nn.Module:
         return self.sam.mask_decoder
 
-    def freeze_non_decoder(self) -> None:
-        """Freeze SAM image encoder and prompt encoder, train mask decoder only."""
+    def freeze_for_adapter_training(self) -> None:
+        """Freeze all SAM weights and train only bottleneck adapter parameters."""
         self.sam.image_encoder.eval()
         self.sam.prompt_encoder.eval()
         self.sam.mask_decoder.train()
 
-        for param in self.sam.image_encoder.parameters():
+        for param in self.sam.parameters():
             param.requires_grad_(False)
-        for param in self.sam.prompt_encoder.parameters():
-            param.requires_grad_(False)
-        for param in self.sam.mask_decoder.parameters():
+        for param in adapter_parameters(self.sam.mask_decoder):
             param.requires_grad_(True)
 
     def parameter_summary(self) -> tuple[int, int, float]:
@@ -93,7 +97,10 @@ class Sam1DecoderFineTuner(nn.Module):
 
         with torch.no_grad():
             image_embeddings = self.sam.image_encoder(self.sam.preprocess(image))
-            points = (point_coords.to(self.device), point_labels.to(self.device)) if point_coords is not None else None
+            points = (
+                point_coords.to(self.device),
+                point_labels.to(self.device),
+            ) if point_coords is not None else None
             sparse_embeddings, dense_embeddings = self.sam.prompt_encoder(
                 points=points,
                 boxes=box.to(self.device) if box is not None else None,

@@ -31,7 +31,8 @@ from scripts.eval_sam1 import (
     read_split,
     resolve_device,
 )
-from sam_defect.fine_tuning.modules.checkpoint import load_decoder_checkpoint
+from sam_defect.fine_tuning.modules.bottleneck_adapter import attach_bottleneck_adapters
+from sam_defect.fine_tuning.modules.checkpoint import load_adapter_checkpoint
 from sam_defect.fine_tuning.modules.metrics import binary_metrics_from_masks
 
 
@@ -56,7 +57,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
     parser.add_argument("--split_file", type=Path, default=Path("data/splits/val.txt"))
     parser.add_argument("--sam_checkpoint", type=Path, default=Path("checkpoints/sam_vit_b_01ec64.pth"))
-    parser.add_argument("--decoder_checkpoint", type=Path, required=True)
+    parser.add_argument(
+        "--adapter_checkpoint",
+        "--decoder_checkpoint",
+        dest="adapter_checkpoint",
+        type=Path,
+        required=True,
+    )
     parser.add_argument("--model_type", default="vit_b")
     parser.add_argument("--prompt_type", choices=("point", "box"), required=True)
     parser.add_argument("--output_dir", type=Path, required=True)
@@ -103,7 +110,9 @@ def write_csv(path: Path, rows: list[dict[str, object]]) -> None:
 def load_fine_tuned_predictor(args: argparse.Namespace):
     device = resolve_device(args.device)
     predictor = load_sam_predictor(args.sam_checkpoint, args.model_type, device)
-    load_decoder_checkpoint(args.decoder_checkpoint, predictor.model.mask_decoder, device)
+    attach_bottleneck_adapters(predictor.model.mask_decoder)
+    predictor.model.to(device=device)
+    load_adapter_checkpoint(args.adapter_checkpoint, predictor.model.mask_decoder, device)
     predictor.model.eval()
     return predictor
 

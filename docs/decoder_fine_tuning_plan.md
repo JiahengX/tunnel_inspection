@@ -27,7 +27,7 @@
 
 ↓
 
-仅训练 Mask Decoder
+冻结 Mask Decoder 原始参数，仅训练 Bottleneck Adapter
 
 ↓
 
@@ -71,10 +71,15 @@ sam_defect/
     │
     ├── modules/
     │
+    │   ├── datasets.py
+    │   ├── prompts.py
+    │   ├── engine.py
+    │   ├── utils.py
     │   ├── losses.py
     │   ├── metrics.py
     │   ├── checkpoint.py
-    │   └── visualization.py
+    │   ├── visualization.py
+    │   └── bottleneck_adapter.py
     │
     └── __init__.py
 
@@ -88,15 +93,95 @@ Image Encoder → 冻结
 
 Prompt Encoder → 冻结
 
-Mask Decoder → 全量训练
+Mask Decoder 原始参数 → 冻结
+
+Adapter 模块 → 训练
+
+### 第一阶段：Bottleneck Adapter
+
+目标：
+
+在不破坏 SAM1 原始分割能力的前提下，验证少量参数微调是否能够适配隧道病害数据。
+
+Adapter 插入位置：
+
+- TwoWayTransformer 每个 Block 的 MLP 后
+- 使用残差连接
+
+结构：
+
+x = x + Adapter(x)
+
+Adapter:
+
+- Linear(256 → 32)
+- GELU
+- Linear(32 → 256)
+
+说明：
+
+- Image Encoder 不参与训练
+- Prompt Encoder 不参与训练
+- Mask Decoder 原始权重保持冻结
+- 仅训练 Adapter 参数
+
+### 第二阶段：Frequency Adapter
+
+目标：
+
+针对裂缝、水渍、剥落等不同频率特征进行增强。
+
+插入位置：
+
+- Mask Decoder 接收 Image Embedding 后
+- Output Upscaling 前
+
+结构：
+
+Image Feature
+↓
+
+High Frequency Branch
+
++
+
+Low Frequency Branch
+
+↓
+
+Gate Fusion
+
+↓
+
+Output Upscaling
+
+功能：
+
+- High Frequency Branch：增强裂缝边缘与细长结构
+- Low Frequency Branch：保留渗水、剥落等区域信息
+- Gate Fusion：自动学习不同病害的融合比例
+
+### 第三阶段：Defect Embedding Adapter（后续扩展）
+
+可学习病害 Token：
+
+- Crack Token
+- Water Stain Token
+- Spalling Token
+
+训练目标：
+
+增强 Decoder 对隧道病害语义的理解能力。
+
+当前阶段暂不实现，仅作为后续研究方向。
 
 训练开始时输出一次：
 
-* 总参数量
-* 可训练参数量
-* 可训练参数占比
+- 总参数量
+- 可训练参数量
+- 可训练参数占比
 
-确认只有 Mask Decoder 被训练。
+确认只有 Adapter 被训练。
 
 ---
 
@@ -190,6 +275,21 @@ sam_defect/fine_tuning/modules/losses.py
 
 sam_defect/fine_tuning/scripts/train_decoder.py
 
+train_decoder.py 只负责：
+
+* 解析命令行参数
+* 构建模型、Dataset、DataLoader、Loss、Optimizer
+* 调用训练 / 验证 epoch
+* 保存 best adapter checkpoint 和 last checkpoint
+
+以下逻辑必须从 train_decoder.py 拆出去：
+
+* Dataset 与 Labelme instance 读取 → modules/datasets.py
+* Point / Box Prompt 生成 → modules/prompts.py
+* 单个 epoch 的训练与验证循环 → modules/engine.py
+* seed、device、split path 等工具函数 → modules/utils.py
+* checkpoint 保存与恢复 → modules/checkpoint.py
+
 支持参数：
 
 * sam_checkpoint
@@ -203,8 +303,10 @@ sam_defect/fine_tuning/scripts/train_decoder.py
 * learning_rate
 * weight_decay
 * num_workers
+* amp
 * device
 * seed
+* resume
 
 推荐默认参数：
 
@@ -213,6 +315,16 @@ sam_defect/fine_tuning/scripts/train_decoder.py
 * batch_size = 1
 * learning_rate = 1e-4
 * weight_decay = 1e-4
+
+训练要求：
+
+* 支持 batch_size > 1
+* 使用 collate_fn 保留不同尺寸样本
+* 每个 batch 内逐 instance forward 并累积 loss，再统一 backward / optimizer.step
+* 支持 CUDA AMP
+* 每个 epoch 内显示 tqdm 进度条
+* 每个 epoch 保存 last_checkpoint.pt，用于断点恢复
+* best_adapter.pt 只保存 Bottleneck Adapter 参数
 
 ---
 
@@ -245,7 +357,35 @@ eval_decoder.py 应尽可能复用 scripts/eval_sam1.py 中已有函数。
 
 ## 10. 需要完成的实验
 
-当前阶段需要同时保留 Point Prompt 和 Box Prompt 两组 Fine-Tuned SAM1 实验，并与原始 SAM1 的 Point / Box Baseline 保持一致。
+### 消融实验
+
+A0：
+
+原始 SAM1 Baseline
+
+A1：
+
+SAM1 Decoder Full Fine-Tuning
+
+A2：
+
+SAM1 + Bottleneck Adapter
+
+A3：
+
+SAM1 + Frequency Adapter
+
+A4：
+
+SAM1 + Bottleneck Adapter + Frequency Adapter
+
+分析目标：
+
+- Adapter 是否优于全量微调
+- 高频模块是否提升裂缝分割
+- 高频模块是否改善边界质量
+- 低频模块是否提升水渍与剥落区域分割
+- 不同模块组合带来的收益
 
 实验一：
 
@@ -293,3 +433,58 @@ Fine-Tuned SAM1 的结果必须能够直接使用原始 scripts/analyze_results.
 - 仅实现当前实验所需功能
 - 尽量减少对原始 SAM1 Baseline 的修改
 - Codex 仅负责生成代码，不负责运行、调试和环境配置
+- 优先实现 Bottleneck Adapter，再实现 Frequency Adapter
+- 不要同时引入多个新模块进行联合训练
+- 每新增一个模块必须保留独立消融实验
+- 所有实验均保持与原始 SAM1 Baseline 可直接对比
+
+
+
+## 当前开发阶段
+
+当前仅实现：
+
+Phase 1：Bottleneck Adapter
+
+暂不实现：
+
+- Frequency Adapter
+- Defect Embedding Adapter
+
+上述模块仅保留设计文档，
+不得生成相关训练代码。
+
+本阶段目标：
+
+验证 SAM1 Mask Decoder 内插入
+Bottleneck Adapter 后是否能够提升
+Tunnel Defect Segmentation 性能。
+
+完成以下内容：
+
+- bottleneck_adapter.py
+- sam1_decoder_ft.py
+- datasets.py
+- prompts.py
+- engine.py
+- utils.py
+- checkpoint.py
+- train_decoder.py
+- eval_decoder.py
+
+确认有效后再进入下一阶段。
+
+重要：
+
+当前阶段禁止实现：
+
+- FFT
+- DCT
+- Frequency Adapter
+- Defect Token
+- Cross Attention
+- LoRA
+- Prompt Tuning
+
+除 Bottleneck Adapter 外，
+不得新增任何网络结构。

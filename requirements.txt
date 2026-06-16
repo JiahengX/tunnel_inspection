@@ -1,4 +1,4 @@
-# RAG 系统核心依赖
+# 项目核心依赖
 
 # PDF 解析
 pdfplumber>=0.10.3
@@ -7,11 +7,17 @@ pdfplumber>=0.10.3
 sentence-transformers>=2.2.0
 faiss-cpu>=1.7.0  # Mac 使用 CPU 版本
 
-# 深度学习框架
+# 深度学习框架 / SAM
 torch>=2.0.0
+torchvision>=0.15.0
+Pillow>=9.0.0
 
-# 数值计算
+# 数值计算与数据分析
 numpy>=1.21.0
+pandas>=1.5.0
+matplotlib>=3.5.0
+opencv-python>=4.7.0
+tqdm>=4.0.0
 
 # LLM 调用
 openai>=1.0.0
