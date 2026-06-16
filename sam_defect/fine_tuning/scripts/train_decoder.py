@@ -46,9 +46,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--weight_decay", type=float, default=1e-4)
     parser.add_argument("--num_workers", type=int, default=0)
     parser.add_argument("--amp", action="store_true", help="Use CUDA automatic mixed precision.")
+    parser.add_argument("--resume", type=Path, default=None, help="Resume from a checkpoint path.")
+    parser.add_argument(
+        "--auto_resume",
+        action="store_true",
+        help="Resume from output_dir/last_checkpoint.pt when it exists.",
+    )
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--resume", type=Path, default=None)
     return parser.parse_args()
 
 
@@ -59,7 +64,6 @@ def build_loader(
     num_workers: int,
     pin_memory: bool,
 ) -> DataLoader:
-    persistent_workers = num_workers > 0
     return DataLoader(
         dataset,
         batch_size=batch_size,
@@ -67,7 +71,7 @@ def build_loader(
         num_workers=num_workers,
         collate_fn=collate_samples,
         pin_memory=pin_memory,
-        persistent_workers=persistent_workers,
+        persistent_workers=num_workers > 0,
     )
 
 
@@ -131,19 +135,29 @@ def main() -> None:
     if args.amp and not use_amp:
         warnings.warn("AMP was requested but CUDA is unavailable; running without AMP.", stacklevel=2)
 
+    best_path = args.output_dir / "best_adapter.pt"
+    last_path = args.output_dir / "last_checkpoint.pt"
     start_epoch = 1
     best_iou = -1.0
-    if args.resume is not None:
+
+    resume_path = args.resume
+    if resume_path is None and args.auto_resume and last_path.exists():
+        resume_path = last_path
+
+    if resume_path is not None:
+        if not resume_path.exists():
+            raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
         start_epoch, best_iou = load_training_checkpoint(
-            args.resume,
+            resume_path,
             model.sam.mask_decoder,
             optimizer,
             scaler,
             device,
         )
+        print(f"Resumed from {resume_path}")
+        print(f"Start epoch: {start_epoch}")
+        print(f"Best IoU so far: {best_iou:.4f}")
 
-    best_path = args.output_dir / "best_adapter.pt"
-    last_path = args.output_dir / "last_checkpoint.pt"
     print("Start training...")
     for epoch in range(start_epoch, args.epochs + 1):
         train_metrics = run_epoch(
@@ -177,6 +191,7 @@ def main() -> None:
                 val_iou=best_iou,
                 prompt_type=args.prompt_type,
             )
+
         save_training_checkpoint(
             last_path,
             model.sam.mask_decoder,
@@ -193,6 +208,7 @@ def main() -> None:
             f"val_iou={val_metrics['iou']:.4f} | "
             f"val_dice={val_metrics['dice']:.4f}"
         )
+        print(f"Last checkpoint saved to: {last_path}")
 
 
 if __name__ == "__main__":
