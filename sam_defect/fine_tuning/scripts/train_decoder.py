@@ -28,6 +28,10 @@ from sam_defect.fine_tuning.modules.checkpoint import (
 from sam_defect.fine_tuning.modules.datasets import SamInstanceDataset, collate_samples
 from sam_defect.fine_tuning.modules.engine import run_epoch
 from sam_defect.fine_tuning.modules.losses import BCEWithDiceLoss
+from sam_defect.fine_tuning.modules.tensorboard import (
+    create_tensorboard_writer,
+    log_epoch_metrics,
+)
 from sam_defect.fine_tuning.modules.utils import resolve_device, resolve_split_path, set_seed
 
 
@@ -54,6 +58,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--log_dir", type=Path, default=None)
     return parser.parse_args()
 
 
@@ -131,18 +136,23 @@ def main() -> None:
         weight_decay=args.weight_decay,
     )
     use_amp = bool(args.amp and device.startswith("cuda"))
-    scaler = torch.cuda.amp.GradScaler(enabled=use_amp) if use_amp else None
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp) if use_amp else None
     if args.amp and not use_amp:
         warnings.warn("AMP was requested but CUDA is unavailable; running without AMP.", stacklevel=2)
 
     best_path = args.output_dir / "best_adapter.pt"
     last_path = args.output_dir / "last_checkpoint.pt"
+    writer = create_tensorboard_writer(args.output_dir, args.log_dir)
     start_epoch = 1
     best_iou = -1.0
 
     resume_path = args.resume
     if resume_path is None and args.auto_resume and last_path.exists():
         resume_path = last_path
+    elif resume_path is None and args.auto_resume:
+        print(f"Auto resume requested, but checkpoint not found: {last_path}")
+    elif resume_path is None and last_path.exists():
+        print(f"Found checkpoint but resume is disabled: {last_path}")
 
     if resume_path is not None:
         if not resume_path.exists():
@@ -159,56 +169,60 @@ def main() -> None:
         print(f"Best IoU so far: {best_iou:.4f}")
 
     print("Start training...")
-    for epoch in range(start_epoch, args.epochs + 1):
-        train_metrics = run_epoch(
-            model,
-            train_loader,
-            criterion,
-            optimizer,
-            args.prompt_type,
-            epoch,
-            scaler=scaler,
-            use_amp=use_amp,
-        )
-        with torch.no_grad():
-            val_metrics = run_epoch(
+    try:
+        for epoch in range(start_epoch, args.epochs + 1):
+            train_metrics = run_epoch(
                 model,
-                val_loader,
+                train_loader,
                 criterion,
-                None,
+                optimizer,
                 args.prompt_type,
                 epoch,
-                scaler=None,
+                scaler=scaler,
                 use_amp=use_amp,
             )
+            with torch.no_grad():
+                val_metrics = run_epoch(
+                    model,
+                    val_loader,
+                    criterion,
+                    None,
+                    args.prompt_type,
+                    epoch,
+                    scaler=None,
+                    use_amp=use_amp,
+                )
 
-        if val_metrics["iou"] > best_iou:
-            best_iou = val_metrics["iou"]
-            save_adapter_checkpoint(
-                best_path,
+            if val_metrics["iou"] > best_iou:
+                best_iou = val_metrics["iou"]
+                save_adapter_checkpoint(
+                    best_path,
+                    model.sam.mask_decoder,
+                    epoch=epoch,
+                    val_iou=best_iou,
+                    prompt_type=args.prompt_type,
+                )
+
+            save_training_checkpoint(
+                last_path,
                 model.sam.mask_decoder,
+                optimizer,
+                scaler,
                 epoch=epoch,
-                val_iou=best_iou,
+                best_iou=best_iou,
                 prompt_type=args.prompt_type,
             )
+            log_epoch_metrics(writer, train_metrics, val_metrics, optimizer, best_iou, epoch)
 
-        save_training_checkpoint(
-            last_path,
-            model.sam.mask_decoder,
-            optimizer,
-            scaler,
-            epoch=epoch,
-            best_iou=best_iou,
-            prompt_type=args.prompt_type,
-        )
-
-        print(
-            f"Epoch {epoch:03d} | "
-            f"train_loss={train_metrics['loss']:.4f} | "
-            f"val_iou={val_metrics['iou']:.4f} | "
-            f"val_dice={val_metrics['dice']:.4f}"
-        )
-        print(f"Last checkpoint saved to: {last_path}")
+            print(
+                f"Epoch {epoch:03d} | "
+                f"train_loss={train_metrics['loss']:.4f} | "
+                f"val_iou={val_metrics['iou']:.4f} | "
+                f"val_dice={val_metrics['dice']:.4f}"
+            )
+            print(f"Last checkpoint saved to: {last_path}")
+    finally:
+        writer.close()
 
 
 if __name__ == "__main__":

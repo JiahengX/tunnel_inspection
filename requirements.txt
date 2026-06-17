@@ -18,6 +18,7 @@ pandas>=1.5.0
 matplotlib>=3.5.0
 opencv-python>=4.7.0
 tqdm>=4.0.0
+tensorboard>=2.10.0
 
 # LLM 调用
 openai>=1.0.0

@@ -320,7 +320,8 @@ train_decoder.py 只负责：
 
 * 支持 batch_size > 1
 * 使用 collate_fn 保留不同尺寸样本
-* 每个 batch 内逐 instance forward 并累积 loss，再统一 backward / optimizer.step
+* 每个 batch 内将多张图像 pad 后 stack，进行真正 batched forward
+* 训练 loss 在 SAM low-res logits 上计算，GT mask resize 到 256×256
 * 支持 CUDA AMP
 * 每个 epoch 内显示 tqdm 进度条
 * 每个 epoch 保存 last_checkpoint.pt，用于断点恢复
@@ -488,3 +489,156 @@ Tunnel Defect Segmentation 性能。
 
 除 Bottleneck Adapter 外，
 不得新增任何网络结构。
+
+---
+
+## Bottleneck Adapter 插入位置说明
+
+当前 Bottleneck Adapter 插入在 SAM1 Mask Decoder 内部的 TwoWayTransformer 中。
+
+整体结构：
+
+```text
+SAM1
+├── Image Encoder              frozen
+├── Prompt Encoder             frozen
+└── Mask Decoder
+    └── TwoWayTransformer
+        ├── Block 0
+        │   ├── self attention
+        │   ├── token -> image cross attention
+        │   ├── MLP
+        │   ├── Bottleneck Adapter   ← 插入位置
+        │   └── image -> token cross attention
+        │
+        └── Block 1
+            ├── self attention
+            ├── token -> image cross attention
+            ├── MLP
+            ├── Bottleneck Adapter   ← 插入位置
+            └── image -> token cross attention
+```
+
+训练数据流：
+
+```text
+image
+  ↓
+SAM Image Encoder frozen
+  ↓
+image embedding
+  ↓
+point / box prompt → SAM Prompt Encoder frozen
+  ↓
+SAM Mask Decoder
+  ↓
+TwoWayTransformer
+  ↓
+for each TwoWayAttentionBlock:
+
+queries
+  ↓
+self attention
+  ↓
+cross attention: token -> image
+  ↓
+MLP
+  ↓
+queries = queries + MLP(queries)
+  ↓
+queries = queries + BottleneckAdapter(queries)
+  ↓
+LayerNorm
+  ↓
+cross attention: image -> token
+  ↓
+
+mask logits
+  ↓
+loss
+```
+
+原始 SAM1 代码位置：
+
+```text
+sam1_origin/segment_anything/modeling/transformer.py
+```
+
+原始 `TwoWayAttentionBlock.forward()` 中 MLP 部分为：
+
+```python
+# MLP block
+mlp_out = self.mlp(queries)
+queries = queries + mlp_out
+queries = self.norm3(queries)
+```
+
+Adapter 等价于插入在：
+
+```text
+queries = queries + mlp_out
+```
+
+之后，以及：
+
+```text
+queries = self.norm3(queries)
+```
+
+之前。
+
+即逻辑变为：
+
+```python
+mlp_out = self.mlp(queries)
+queries = queries + mlp_out
+queries = queries + self.adapter(queries)
+queries = self.norm3(queries)
+```
+
+实际实现位置：
+
+```text
+sam_defect/fine_tuning/modules/bottleneck_adapter.py
+```
+
+其中：
+
+```python
+class BottleneckAdapter(nn.Module):
+    Linear(256 -> 32)
+    GELU
+    Linear(32 -> 256)
+```
+
+Adapter 注入函数：
+
+```python
+attach_bottleneck_adapters(mask_decoder)
+```
+
+注入逻辑：
+
+```python
+for layer in mask_decoder.transformer.layers:
+    layer.adapter = BottleneckAdapter(...)
+    layer.forward = MethodType(_forward_with_bottleneck_adapter, layer)
+```
+
+调用注入的位置：
+
+```text
+sam_defect/fine_tuning/models/sam1_decoder_ft.py
+```
+
+```python
+attach_bottleneck_adapters(self.sam.mask_decoder)
+```
+
+注意：
+
+- 不直接修改 `sam1_origin/`
+- 原始 SAM1 Image Encoder 冻结
+- 原始 SAM1 Prompt Encoder 冻结
+- 原始 SAM1 Mask Decoder 参数冻结
+- 仅 Bottleneck Adapter 参数参与训练

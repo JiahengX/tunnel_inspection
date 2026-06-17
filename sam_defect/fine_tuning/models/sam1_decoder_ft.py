@@ -116,3 +116,85 @@ class Sam1DecoderFineTuner(nn.Module):
         )
         mask_logits = self.sam.postprocess_masks(low_res_logits, input_size, original_size)
         return mask_logits, iou_predictions
+
+    def forward_batch(
+        self,
+        batch: list[dict],
+        prompt_type: str,
+        multimask_output: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Run a true batched decoder pass for one prompt per image.
+
+        This returns SAM low-resolution logits with shape [B, 1, 256, 256].
+        Training uses these logits directly and resizes GT masks to match.
+        """
+        images = [
+            self.sam.preprocess(sample["image"].squeeze(0).to(self.device))
+            for sample in batch
+        ]
+        input_images = torch.stack(images, dim=0)
+
+        with torch.no_grad():
+            image_embeddings = self.sam.image_encoder(input_images)
+            if prompt_type == "point":
+                points = (
+                    torch.cat([sample["point_coords"] for sample in batch], dim=0).to(self.device),
+                    torch.cat([sample["point_labels"] for sample in batch], dim=0).to(self.device),
+                )
+                boxes = None
+            else:
+                points = None
+                boxes = torch.cat([sample["box"] for sample in batch], dim=0).to(self.device)
+
+            sparse_embeddings, dense_embeddings = self.sam.prompt_encoder(
+                points=points,
+                boxes=boxes,
+                masks=None,
+            )
+
+        return self._batched_mask_decoder(
+            image_embeddings=image_embeddings,
+            image_pe=self.sam.prompt_encoder.get_dense_pe(),
+            sparse_prompt_embeddings=sparse_embeddings,
+            dense_prompt_embeddings=dense_embeddings,
+            multimask_output=multimask_output,
+        )
+
+    def _batched_mask_decoder(
+        self,
+        image_embeddings: torch.Tensor,
+        image_pe: torch.Tensor,
+        sparse_prompt_embeddings: torch.Tensor,
+        dense_prompt_embeddings: torch.Tensor,
+        multimask_output: bool,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Mask decoder path for batched one-prompt-per-image training."""
+        decoder = self.sam.mask_decoder
+        batch_size = sparse_prompt_embeddings.shape[0]
+        output_tokens = torch.cat([decoder.iou_token.weight, decoder.mask_tokens.weight], dim=0)
+        output_tokens = output_tokens.unsqueeze(0).expand(batch_size, -1, -1)
+        tokens = torch.cat((output_tokens, sparse_prompt_embeddings), dim=1)
+
+        src = image_embeddings + dense_prompt_embeddings
+        pos_src = image_pe.expand(batch_size, -1, -1, -1)
+        b, c, h, w = src.shape
+
+        hs, src = decoder.transformer(src, pos_src, tokens)
+        iou_token_out = hs[:, 0, :]
+        mask_tokens_out = hs[:, 1 : (1 + decoder.num_mask_tokens), :]
+
+        src = src.transpose(1, 2).view(b, c, h, w)
+        upscaled_embedding = decoder.output_upscaling(src)
+        hyper_in = torch.stack(
+            [
+                decoder.output_hypernetworks_mlps[i](mask_tokens_out[:, i, :])
+                for i in range(decoder.num_mask_tokens)
+            ],
+            dim=1,
+        )
+        b, c, h, w = upscaled_embedding.shape
+        masks = (hyper_in @ upscaled_embedding.view(b, c, h * w)).view(b, -1, h, w)
+        iou_pred = decoder.iou_prediction_head(iou_token_out)
+
+        mask_slice = slice(1, None) if multimask_output else slice(0, 1)
+        return masks[:, mask_slice, :, :], iou_pred[:, mask_slice]

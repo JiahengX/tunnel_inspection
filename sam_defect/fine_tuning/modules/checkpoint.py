@@ -46,7 +46,7 @@ def save_training_checkpoint(
     path: Path,
     mask_decoder: nn.Module,
     optimizer: torch.optim.Optimizer,
-    scaler: torch.cuda.amp.GradScaler | None,
+    scaler: torch.amp.GradScaler | None,
     epoch: int,
     best_iou: float,
     prompt_type: str,
@@ -70,7 +70,7 @@ def load_training_checkpoint(
     path: Path,
     mask_decoder: nn.Module,
     optimizer: torch.optim.Optimizer,
-    scaler: torch.cuda.amp.GradScaler | None,
+    scaler: torch.amp.GradScaler | None,
     device: str | torch.device,
 ) -> tuple[int, float]:
     """Restore adapter, optimizer, and scaler state; return next epoch and best IoU."""
