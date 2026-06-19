@@ -59,6 +59,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--log_dir", type=Path, default=None)
+    parser.add_argument(
+        "--monitor_interval",
+        type=int,
+        default=1,
+        help="Log adapter update ratios to TensorBoard every N train batches.",
+    )
     return parser.parse_args()
 
 
@@ -180,6 +186,8 @@ def main() -> None:
                 epoch,
                 scaler=scaler,
                 use_amp=use_amp,
+                writer=writer,
+                monitor_interval=args.monitor_interval,
             )
             with torch.no_grad():
                 val_metrics = run_epoch(

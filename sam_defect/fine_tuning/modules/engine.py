@@ -5,11 +5,17 @@ from __future__ import annotations
 import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
+from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
 from sam_defect.fine_tuning.models.sam1_decoder_ft import Sam1DecoderFineTuner
 from sam_defect.fine_tuning.modules.losses import BCEWithDiceLoss
 from sam_defect.fine_tuning.modules.metrics import binary_metrics_from_logits
+from sam_defect.fine_tuning.modules.monitoring import (
+    compute_actual_update_stats,
+    log_adapter_update_stats,
+    snapshot_adapter_params,
+)
 
 
 def run_epoch(
@@ -21,6 +27,8 @@ def run_epoch(
     epoch: int,
     scaler: torch.amp.GradScaler | None = None,
     use_amp: bool = False,
+    writer: SummaryWriter | None = None,
+    monitor_interval: int = 1,
 ) -> dict[str, float]:
     """Run one train or validation epoch."""
     is_train = optimizer is not None
@@ -32,7 +40,7 @@ def run_epoch(
 
     mode = "train" if is_train else "val"
     progress = tqdm(loader, desc=f"Epoch {epoch:03d} [{mode}]", dynamic_ncols=True)
-    for batch in progress:
+    for batch_idx, batch in enumerate(progress):
         if is_train:
             optimizer.zero_grad(set_to_none=True)
 
@@ -61,11 +69,19 @@ def run_epoch(
         if is_train:
             if scaler is not None and use_amp:
                 scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                before_step = snapshot_adapter_params(model)
                 scaler.step(optimizer)
                 scaler.update()
             else:
                 loss.backward()
+                before_step = snapshot_adapter_params(model)
                 optimizer.step()
+
+            if writer is not None and monitor_interval > 0 and batch_idx % monitor_interval == 0:
+                global_step = (epoch - 1) * len(loader) + batch_idx
+                stats = compute_actual_update_stats(before_step, model)
+                log_adapter_update_stats(writer, stats, global_step)
 
         metric_totals["loss"] += float(loss.detach().item()) * batch_size
         for key, value in metrics.items():
