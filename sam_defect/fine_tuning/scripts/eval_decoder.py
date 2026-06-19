@@ -22,11 +22,11 @@ if str(PROJECT_ROOT / "sam1_origin") not in sys.path:
 
 from scripts.eval_sam1 import (
     DefectInstance,
-    best_sam_mask,
     draw_visualization,
     find_image_path,
     load_instances,
     load_sam_predictor,
+    point_prompt_from_mask,
     polygon_to_mask,
     read_split,
     resolve_device,
@@ -107,6 +107,29 @@ def write_csv(path: Path, rows: list[dict[str, object]]) -> None:
         writer.writerows(rows)
 
 
+def single_sam_mask(
+    predictor,
+    instance: DefectInstance,
+    gt_mask: np.ndarray,
+    prompt_type: str,
+) -> tuple[np.ndarray, float]:
+    """Predict with the single-mask branch used during decoder fine-tuning."""
+    if prompt_type == "point":
+        point_coords, point_labels = point_prompt_from_mask(gt_mask)
+        masks, scores, _ = predictor.predict(
+            point_coords=point_coords,
+            point_labels=point_labels,
+            multimask_output=False,
+        )
+    else:
+        masks, scores, _ = predictor.predict(
+            box=np.asarray(instance.bbox, dtype=np.float32),
+            multimask_output=False,
+        )
+
+    return masks[0].astype(bool), float(scores[0])
+
+
 def load_fine_tuned_predictor(args: argparse.Namespace):
     device = resolve_device(args.device)
     predictor = load_sam_predictor(args.sam_checkpoint, args.model_type, device)
@@ -154,7 +177,12 @@ def evaluate(args: argparse.Namespace) -> None:
                 )
                 continue
 
-            pred_mask, sam_score = best_sam_mask(predictor, instance, gt_mask, args.prompt_type)
+            pred_mask, sam_score = single_sam_mask(
+                predictor,
+                instance,
+                gt_mask,
+                args.prompt_type,
+            )
             metrics = binary_metrics_from_masks(pred_mask, gt_mask)
             rows.append(result_row(instance, args.prompt_type, metrics, sam_score, area))
 

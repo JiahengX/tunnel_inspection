@@ -7,13 +7,27 @@
 我已经跑完原始 SAM1 baseline，输出目录如下：
 
 outputs/
-├── sam1_val_point/
-│   ├── results.csv
-│   └── badcases.csv
+├── original_sam1_eval/
+│   ├── sam1_val_point/
+│   │   ├── results.csv
+│   │   └── badcases.csv
+│   │
+│   └── sam1_val_box/
+│       ├── results.csv
+│       └── badcases.csv
 │
-├── sam1_val_box/
-│   ├── results.csv
-│   └── badcases.csv
+├── eval_decoder_v1/
+│   └── box/
+│       ├── results.csv
+│       └── badcases.csv
+│
+├── analysis/
+│   └── original_sam1/
+│       ├── overall_metrics.csv
+│       ├── class_metrics.csv
+│       ├── badcase_stats.csv
+│       ├── area_analysis.csv
+│       └── *.png
 
 其中：
 
@@ -63,10 +77,17 @@ scripts/analyze_results.py
 
 读取：
 
-- outputs/sam1_val_point/results.csv
-- outputs/sam1_val_box/results.csv
-- outputs/sam1_val_point/badcases.csv
-- outputs/sam1_val_box/badcases.csv
+- outputs/original_sam1_eval/sam1_val_point/results.csv
+- outputs/original_sam1_eval/sam1_val_box/results.csv
+- outputs/original_sam1_eval/sam1_val_point/badcases.csv
+- outputs/original_sam1_eval/sam1_val_box/badcases.csv
+
+对于 decoder v1，目前只有 box prompt 结果：
+
+- outputs/eval_decoder_v1/box/results.csv
+- outputs/eval_decoder_v1/box/badcases.csv
+
+分析脚本需要允许只输入 box 结果。缺失 point 文件时打印 warning，并继续生成 box 相关统计。
 
 ---
 
@@ -132,7 +153,6 @@ Class | Point IoU | Box IoU | Point Dice | Box Dice | Count
 - Crack
 - Spalling
 - Water stain
-- exposed rebar
 
 目标：
 
@@ -281,7 +301,11 @@ Area Bucket | Mean IoU | Mean Dice | Count
 
 保存到：
 
-outputs/analysis/
+outputs/analysis/original_sam1/
+
+对于 decoder v1 单独保存到：
+
+outputs/analysis/decoder_v1_box/
 
 生成以下图表：
 
@@ -297,7 +321,7 @@ point vs box 的 mean IoU / Dice 对比柱状图。
 
 内容：
 
-四类病害在 point / box 下的 mean IoU 对比柱状图。
+三类病害在 point / box 下的 mean IoU 对比柱状图。
 
 ---
 
@@ -339,19 +363,31 @@ badcases 中各 class 的数量分布。
 支持：
 
 --point_csv  
-默认：outputs/sam1_val_point/results.csv
+默认：outputs/original_sam1_eval/sam1_val_point/results.csv
 
 --box_csv  
-默认：outputs/sam1_val_box/results.csv
+默认：outputs/original_sam1_eval/sam1_val_box/results.csv
 
 --point_badcase_csv  
-默认：outputs/sam1_val_point/badcases.csv
+默认：outputs/original_sam1_eval/sam1_val_point/badcases.csv
 
 --box_badcase_csv  
-默认：outputs/sam1_val_box/badcases.csv
+默认：outputs/original_sam1_eval/sam1_val_box/badcases.csv
 
 --output_dir  
-默认：outputs/analysis
+默认：outputs/analysis/original_sam1
+
+原始 SAM1 baseline 分析命令：
+
+```bash
+python scripts/analyze_results.py --point_csv outputs/original_sam1_eval/sam1_val_point/results.csv --box_csv outputs/original_sam1_eval/sam1_val_box/results.csv --point_badcase_csv outputs/original_sam1_eval/sam1_val_point/badcases.csv --box_badcase_csv outputs/original_sam1_eval/sam1_val_box/badcases.csv --output_dir outputs/analysis/original_sam1
+```
+
+decoder v1 box-only 分析命令：
+
+```bash
+python scripts/analyze_results.py --point_csv outputs/eval_decoder_v1/point/results.csv --box_csv outputs/eval_decoder_v1/box/results.csv --point_badcase_csv outputs/eval_decoder_v1/point/badcases.csv --box_badcase_csv outputs/eval_decoder_v1/box/badcases.csv --output_dir outputs/analysis/decoder_v1_box
+```
 
 ---
 

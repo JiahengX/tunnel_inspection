@@ -34,19 +34,27 @@ PROMPT_ORDER = ("point", "box")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analyze SAM1 baseline evaluation outputs.")
-    parser.add_argument("--point_csv", type=Path, default=Path("outputs/sam1_val_point/results.csv"))
-    parser.add_argument("--box_csv", type=Path, default=Path("outputs/sam1_val_box/results.csv"))
+    parser.add_argument(
+        "--point_csv",
+        type=Path,
+        default=Path("outputs/original_sam1_eval/sam1_val_point/results.csv"),
+    )
+    parser.add_argument(
+        "--box_csv",
+        type=Path,
+        default=Path("outputs/original_sam1_eval/sam1_val_box/results.csv"),
+    )
     parser.add_argument(
         "--point_badcase_csv",
         type=Path,
-        default=Path("outputs/sam1_val_point/badcases.csv"),
+        default=Path("outputs/original_sam1_eval/sam1_val_point/badcases.csv"),
     )
     parser.add_argument(
         "--box_badcase_csv",
         type=Path,
-        default=Path("outputs/sam1_val_box/badcases.csv"),
+        default=Path("outputs/original_sam1_eval/sam1_val_box/badcases.csv"),
     )
-    parser.add_argument("--output_dir", type=Path, default=Path("outputs/analysis"))
+    parser.add_argument("--output_dir", type=Path, default=Path("outputs/analysis/original_sam1"))
     return parser.parse_args()
 
 
