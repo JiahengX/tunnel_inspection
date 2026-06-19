@@ -7,6 +7,7 @@ import warnings
 from pathlib import Path
 
 import cv2
+import numpy as np
 import torch
 from torch.utils.data import Dataset
 
@@ -20,6 +21,22 @@ from scripts.eval_sam1 import (
     read_split,
 )
 from sam_defect.fine_tuning.modules.prompts import mask_to_jittered_box
+
+
+def mask_to_padded_sam_target(mask: np.ndarray, image_size: int) -> torch.Tensor:
+    """Resize and pad a binary mask to SAM's square image-encoder input space."""
+    height, width = mask.shape
+    scale = image_size / max(height, width)
+    new_height = int(height * scale + 0.5)
+    new_width = int(width * scale + 0.5)
+    resized = cv2.resize(
+        mask.astype(np.uint8),
+        (new_width, new_height),
+        interpolation=cv2.INTER_NEAREST,
+    )
+    padded = np.zeros((image_size, image_size), dtype=np.float32)
+    padded[:new_height, :new_width] = resized
+    return torch.as_tensor(padded[None, None, :, :], dtype=torch.float32)
 
 
 class SamInstanceDataset(Dataset):
@@ -87,7 +104,7 @@ class SamInstanceDataset(Dataset):
 
         transformed_image = self.transform.apply_image(image_rgb)
         image_tensor = torch.as_tensor(transformed_image, dtype=torch.float32).permute(2, 0, 1)
-        target = torch.as_tensor(mask[None, None, :, :], dtype=torch.float32)
+        target = mask_to_padded_sam_target(mask, self.transform.target_length)
 
         item = {
             "image": image_tensor.unsqueeze(0),
@@ -112,4 +129,3 @@ class SamInstanceDataset(Dataset):
 def collate_samples(batch: list[dict]) -> list[dict]:
     """Keep variable-size SAM samples as a list for gradient accumulation per batch."""
     return batch
-

@@ -21,7 +21,7 @@ class BottleneckAdapter(nn.Module):
     def reset_parameters(self) -> None:
         nn.init.normal_(self.down.weight, mean=0.0, std=0.02)
         nn.init.zeros_(self.down.bias)
-        nn.init.normal_(self.up.weight, mean=0.0, std=0.02)
+        nn.init.zeros_(self.up.weight)
         nn.init.zeros_(self.up.bias)
 
     def forward(self, x: Tensor) -> Tensor:
