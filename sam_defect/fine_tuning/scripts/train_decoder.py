@@ -9,7 +9,7 @@ import warnings
 from pathlib import Path
 
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -27,7 +27,7 @@ from sam_defect.fine_tuning.modules.checkpoint import (
 )
 from sam_defect.fine_tuning.modules.datasets import SamInstanceDataset, collate_samples
 from sam_defect.fine_tuning.modules.engine import run_epoch
-from sam_defect.fine_tuning.modules.losses import BCEWithDiceLoss
+from sam_defect.fine_tuning.modules.losses import BCEWithDiceLoss, FocalWithDiceLoss
 from sam_defect.fine_tuning.modules.tensorboard import (
     create_tensorboard_writer,
     log_epoch_metrics,
@@ -44,6 +44,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--val_dir", type=Path, default=Path("data/splits/val.txt"))
     parser.add_argument("--output_dir", type=Path, default=Path("outputs/sam1_decoder_ft"))
     parser.add_argument("--prompt_type", choices=("point", "box"), required=True)
+    parser.add_argument("--loss_type", choices=("bce_dice", "focal_dice"), default="bce_dice")
+    parser.add_argument("--use_weighted_sampler", action="store_true")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch_size", type=int, default=1)
     parser.add_argument("--learning_rate", type=float, default=1e-4)
@@ -74,16 +76,37 @@ def build_loader(
     shuffle: bool,
     num_workers: int,
     pin_memory: bool,
+    sampler: WeightedRandomSampler | None = None,
 ) -> DataLoader:
     return DataLoader(
         dataset,
         batch_size=batch_size,
-        shuffle=shuffle,
+        shuffle=False if sampler is not None else shuffle,
+        sampler=sampler,
         num_workers=num_workers,
         collate_fn=collate_samples,
         pin_memory=pin_memory,
         persistent_workers=num_workers > 0,
     )
+
+
+def build_weighted_sampler(dataset: SamInstanceDataset, seed: int) -> WeightedRandomSampler:
+    generator = torch.Generator()
+    generator.manual_seed(seed)
+    return WeightedRandomSampler(
+        weights=torch.as_tensor(dataset.sample_weights(), dtype=torch.double),
+        num_samples=len(dataset),
+        replacement=True,
+        generator=generator,
+    )
+
+
+def build_criterion(loss_type: str) -> torch.nn.Module:
+    if loss_type == "bce_dice":
+        return BCEWithDiceLoss()
+    if loss_type == "focal_dice":
+        return FocalWithDiceLoss()
+    raise ValueError(f"Unsupported loss type: {loss_type}")
 
 
 def main() -> None:
@@ -120,12 +143,14 @@ def main() -> None:
     print(f"Val samples: {len(val_dataset)}")
 
     pin_memory = device.startswith("cuda")
+    train_sampler = build_weighted_sampler(train_dataset, args.seed) if args.use_weighted_sampler else None
     train_loader = build_loader(
         train_dataset,
         args.batch_size,
         shuffle=True,
         num_workers=args.num_workers,
         pin_memory=pin_memory,
+        sampler=train_sampler,
     )
     val_loader = build_loader(
         val_dataset,
@@ -135,7 +160,7 @@ def main() -> None:
         pin_memory=pin_memory,
     )
 
-    criterion = BCEWithDiceLoss()
+    criterion = build_criterion(args.loss_type)
     optimizer = torch.optim.AdamW(
         adapter_parameters(model.sam.mask_decoder),
         lr=args.learning_rate,
@@ -188,7 +213,9 @@ def main() -> None:
                 use_amp=use_amp,
                 writer=writer,
                 monitor_interval=args.monitor_interval,
+                track_class_counts=args.use_weighted_sampler,
             )
+            sampled_class_counts = train_metrics.pop("class_counts", None)
             with torch.no_grad():
                 val_metrics = run_epoch(
                     model,
@@ -221,6 +248,11 @@ def main() -> None:
                 prompt_type=args.prompt_type,
             )
             log_epoch_metrics(writer, train_metrics, val_metrics, optimizer, best_iou, epoch)
+
+            if sampled_class_counts is not None:
+                print(f"Epoch {epoch}:")
+                for class_name in ("Water stain", "Crack", "Spalling"):
+                    print(f"{class_name}: {sampled_class_counts.get(class_name, 0)}")
 
             print(
                 f"Epoch {epoch:03d} | "

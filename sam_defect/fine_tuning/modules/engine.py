@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
@@ -9,7 +11,6 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
 from sam_defect.fine_tuning.models.sam1_decoder_ft import Sam1DecoderFineTuner
-from sam_defect.fine_tuning.modules.losses import BCEWithDiceLoss
 from sam_defect.fine_tuning.modules.metrics import binary_metrics_from_logits
 from sam_defect.fine_tuning.modules.monitoring import (
     compute_actual_update_stats,
@@ -21,7 +22,7 @@ from sam_defect.fine_tuning.modules.monitoring import (
 def run_epoch(
     model: Sam1DecoderFineTuner,
     loader: DataLoader,
-    criterion: BCEWithDiceLoss,
+    criterion: torch.nn.Module,
     optimizer: torch.optim.Optimizer | None,
     prompt_type: str,
     epoch: int,
@@ -29,13 +30,15 @@ def run_epoch(
     use_amp: bool = False,
     writer: SummaryWriter | None = None,
     monitor_interval: int = 1,
-) -> dict[str, float]:
+    track_class_counts: bool = False,
+) -> dict[str, object]:
     """Run one train or validation epoch."""
     is_train = optimizer is not None
     model.sam.mask_decoder.train(mode=is_train)
     model.sam.image_encoder.eval()
     model.sam.prompt_encoder.eval()
     metric_totals = {"loss": 0.0, "iou": 0.0, "dice": 0.0, "precision": 0.0, "recall": 0.0}
+    class_counts: Counter[str] = Counter()
     count = 0
 
     mode = "train" if is_train else "val"
@@ -66,6 +69,9 @@ def run_epoch(
         metrics = binary_metrics_from_logits(mask_logits, targets)
 
         batch_size = len(batch)
+        if is_train and track_class_counts:
+            class_counts.update(str(sample["class_name"]) for sample in batch)
+
         if is_train:
             if scaler is not None and use_amp:
                 scaler.scale(loss).backward()
@@ -94,4 +100,9 @@ def run_epoch(
             dice=f"{metric_totals['dice'] / max(count, 1):.4f}",
         )
 
-    return {key: value / max(count, 1) for key, value in metric_totals.items()}
+    metrics_out: dict[str, object] = {
+        key: value / max(count, 1) for key, value in metric_totals.items()
+    }
+    if is_train and track_class_counts:
+        metrics_out["class_counts"] = dict(class_counts)
+    return metrics_out

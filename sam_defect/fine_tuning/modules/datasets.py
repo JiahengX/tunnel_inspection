@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import warnings
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -88,6 +89,15 @@ class SamInstanceDataset(Dataset):
 
     def __len__(self) -> int:
         return len(self.samples)
+
+    def class_counts(self) -> Counter[str]:
+        """Return instance counts per class for this dataset."""
+        return Counter(sample["instance"].class_name for sample in self.samples)
+
+    def sample_weights(self) -> list[float]:
+        """Return inverse-frequency class weights for WeightedRandomSampler."""
+        counts = self.class_counts()
+        return [1.0 / counts[sample["instance"].class_name] for sample in self.samples]
 
     def __getitem__(self, index: int) -> dict:
         sample = self.samples[index]
