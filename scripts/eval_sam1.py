@@ -31,6 +31,15 @@ class DefectInstance:
     bbox: tuple[float, float, float, float]
 
 
+def parse_bool(value: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in {"true", "1", "yes"}:
+        return True
+    if normalized in {"false", "0", "no"}:
+        return False
+    raise argparse.ArgumentTypeError("Expected true or false.")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run SAM1 point/box baseline evaluation.")
     parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
@@ -42,6 +51,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--save_vis", action="store_true")
     parser.add_argument("--badcase_topk", type=int, default=50)
+    parser.add_argument("--multimask_output", type=parse_bool, default=True)
     return parser.parse_args()
 
 
@@ -178,18 +188,19 @@ def best_sam_mask(
     instance: DefectInstance,
     gt_mask: np.ndarray,
     prompt_type: str,
+    multimask_output: bool = True,
 ) -> tuple[np.ndarray, float]:
     if prompt_type == "point":
         point_coords, point_labels = point_prompt_from_mask(gt_mask)
         masks, scores, _ = predictor.predict(
             point_coords=point_coords,
             point_labels=point_labels,
-            multimask_output=True,
+            multimask_output=multimask_output,
         )
     else:
         masks, scores, _ = predictor.predict(
             box=np.asarray(instance.bbox, dtype=np.float32),
-            multimask_output=True,
+            multimask_output=multimask_output,
         )
 
     best_idx = int(np.argmax(scores))
@@ -332,7 +343,13 @@ def evaluate(args: argparse.Namespace) -> None:
                 )
                 continue
 
-            pred_mask, sam_score = best_sam_mask(predictor, instance, gt_mask, args.prompt_type)
+            pred_mask, sam_score = best_sam_mask(
+                predictor,
+                instance,
+                gt_mask,
+                args.prompt_type,
+                multimask_output=args.multimask_output,
+            )
             iou, dice = mask_metrics(pred_mask, gt_mask)
             rows.append(result_row(instance, args.prompt_type, iou, dice, sam_score, area))
 
