@@ -114,9 +114,9 @@ x = x + Adapter(x)
 
 Adapter:
 
-- Linear(256 → 32)
+- Linear(256 → 64)
 - GELU
-- Linear(32 → 256)
+- Linear(64 → 256)
 
 说明：
 
@@ -606,9 +606,9 @@ sam_defect/fine_tuning/modules/bottleneck_adapter.py
 
 ```python
 class BottleneckAdapter(nn.Module):
-    Linear(256 -> 32)
+    Linear(256 -> 64)
     GELU
-    Linear(32 -> 256)
+    Linear(64 -> 256)
 ```
 
 Adapter 注入函数：

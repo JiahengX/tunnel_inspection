@@ -9,9 +9,9 @@ from torch import Tensor, nn
 
 
 class BottleneckAdapter(nn.Module):
-    """Residual bottleneck adapter: Linear(256->32), GELU, Linear(32->256)."""
+    """Residual bottleneck adapter: Linear(256->64), GELU, Linear(64->256)."""
 
-    def __init__(self, embed_dim: int = 256, bottleneck_dim: int = 32) -> None:
+    def __init__(self, embed_dim: int = 256, bottleneck_dim: int = 64) -> None:
         super().__init__()
         self.down = nn.Linear(embed_dim, bottleneck_dim)
         self.activation = nn.GELU()
@@ -66,7 +66,7 @@ def _forward_with_bottleneck_adapter(
 def attach_bottleneck_adapters(
     mask_decoder: nn.Module,
     embed_dim: int = 256,
-    bottleneck_dim: int = 32,
+    bottleneck_dim: int = 64,
 ) -> None:
     """Attach bottleneck adapters after each TwoWayTransformer block MLP."""
     for layer in mask_decoder.transformer.layers:

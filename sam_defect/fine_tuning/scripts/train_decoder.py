@@ -27,7 +27,10 @@ from sam_defect.fine_tuning.modules.checkpoint import (
 )
 from sam_defect.fine_tuning.modules.datasets import SamInstanceDataset, collate_samples
 from sam_defect.fine_tuning.modules.engine import run_epoch
-from sam_defect.fine_tuning.modules.losses import BCEWithDiceLoss, FocalWithDiceLoss
+from sam_defect.fine_tuning.modules.losses import (
+    BCEWithDiceContourLoss,
+    BCEWithDiceLoss,
+)
 from sam_defect.fine_tuning.modules.tensorboard import (
     create_tensorboard_writer,
     log_epoch_metrics,
@@ -44,7 +47,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--val_dir", type=Path, default=Path("data/splits/val.txt"))
     parser.add_argument("--output_dir", type=Path, default=Path("outputs/sam1_decoder_ft"))
     parser.add_argument("--prompt_type", choices=("point", "box"), required=True)
-    parser.add_argument("--loss_type", choices=("bce_dice", "focal_dice"), default="bce_dice")
+    parser.add_argument(
+        "--loss_type",
+        choices=("bce_dice", "bce_dice_contour"),
+        default="bce_dice",
+    )
+    parser.add_argument("--contour_loss_weight", type=float, default=0.2)
     parser.add_argument("--use_weighted_sampler", action="store_true")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch_size", type=int, default=1)
@@ -101,11 +109,11 @@ def build_weighted_sampler(dataset: SamInstanceDataset, seed: int) -> WeightedRa
     )
 
 
-def build_criterion(loss_type: str) -> torch.nn.Module:
+def build_criterion(loss_type: str, contour_loss_weight: float) -> torch.nn.Module:
     if loss_type == "bce_dice":
         return BCEWithDiceLoss()
-    if loss_type == "focal_dice":
-        return FocalWithDiceLoss()
+    if loss_type == "bce_dice_contour":
+        return BCEWithDiceContourLoss(contour_weight=contour_loss_weight)
     raise ValueError(f"Unsupported loss type: {loss_type}")
 
 
@@ -160,7 +168,7 @@ def main() -> None:
         pin_memory=pin_memory,
     )
 
-    criterion = build_criterion(args.loss_type)
+    criterion = build_criterion(args.loss_type, args.contour_loss_weight)
     optimizer = torch.optim.AdamW(
         adapter_parameters(model.sam.mask_decoder),
         lr=args.learning_rate,
