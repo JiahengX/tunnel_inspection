@@ -31,7 +31,7 @@ from scripts.eval_sam1 import (
     read_split,
     resolve_device,
 )
-from sam_defect.fine_tuning.modules.bottleneck_adapter import attach_bottleneck_adapters
+from sam_defect.fine_tuning.modules.adapter_utils import attach_adapters
 from sam_defect.fine_tuning.modules.checkpoint import load_adapter_checkpoint
 from sam_defect.fine_tuning.modules.metrics import binary_metrics_from_masks
 
@@ -66,6 +66,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--model_type", default="vit_b")
     parser.add_argument("--prompt_type", choices=("point", "box"), required=True)
+    parser.add_argument("--adapter_position", choices=("mlp", "block_end"), default="mlp")
+    parser.add_argument("--adapter_bottleneck_dim", type=int, default=64)
     parser.add_argument("--output_dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--save_vis", action="store_true")
@@ -133,7 +135,11 @@ def single_sam_mask(
 def load_fine_tuned_predictor(args: argparse.Namespace):
     device = resolve_device(args.device)
     predictor = load_sam_predictor(args.sam_checkpoint, args.model_type, device)
-    attach_bottleneck_adapters(predictor.model.mask_decoder)
+    attach_adapters(
+        predictor.model.mask_decoder,
+        adapter_position=args.adapter_position,
+        bottleneck_dim=args.adapter_bottleneck_dim,
+    )
     predictor.model.to(device=device)
     load_adapter_checkpoint(args.adapter_checkpoint, predictor.model.mask_decoder, device)
     predictor.model.eval()

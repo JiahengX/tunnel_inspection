@@ -19,7 +19,7 @@ if str(PROJECT_ROOT / "sam1_origin") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "sam1_origin"))
 
 from sam_defect.fine_tuning.models.sam1_decoder_ft import Sam1DecoderFineTuner
-from sam_defect.fine_tuning.modules.bottleneck_adapter import adapter_parameters
+from sam_defect.fine_tuning.modules.adapter_utils import adapter_parameters
 from sam_defect.fine_tuning.modules.checkpoint import (
     load_training_checkpoint,
     save_adapter_checkpoint,
@@ -47,6 +47,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--val_dir", type=Path, default=Path("data/splits/val.txt"))
     parser.add_argument("--output_dir", type=Path, default=Path("outputs/sam1_decoder_ft"))
     parser.add_argument("--prompt_type", choices=("point", "box"), required=True)
+    parser.add_argument("--adapter_position", choices=("mlp", "block_end"), default="mlp")
+    parser.add_argument("--adapter_bottleneck_dim", type=int, default=64)
     parser.add_argument(
         "--loss_type",
         choices=("bce_dice", "bce_dice_contour"),
@@ -123,7 +125,13 @@ def main() -> None:
     device = resolve_device(args.device)
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    model = Sam1DecoderFineTuner(args.sam_checkpoint, args.model_type, device=device)
+    model = Sam1DecoderFineTuner(
+        args.sam_checkpoint,
+        args.model_type,
+        device=device,
+        adapter_position=args.adapter_position,
+        adapter_bottleneck_dim=args.adapter_bottleneck_dim,
+    )
     total, trainable, ratio = model.parameter_summary()
     print(f"Total parameters: {total}")
     print(f"Trainable parameters: {trainable}")
@@ -244,6 +252,8 @@ def main() -> None:
                     epoch=epoch,
                     val_iou=best_iou,
                     prompt_type=args.prompt_type,
+                    adapter_position=args.adapter_position,
+                    adapter_bottleneck_dim=args.adapter_bottleneck_dim,
                 )
 
             save_training_checkpoint(
@@ -254,6 +264,8 @@ def main() -> None:
                 epoch=epoch,
                 best_iou=best_iou,
                 prompt_type=args.prompt_type,
+                adapter_position=args.adapter_position,
+                adapter_bottleneck_dim=args.adapter_bottleneck_dim,
             )
             log_epoch_metrics(writer, train_metrics, val_metrics, optimizer, best_iou, epoch)
 

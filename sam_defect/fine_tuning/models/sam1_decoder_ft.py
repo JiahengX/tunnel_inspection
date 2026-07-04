@@ -8,9 +8,9 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from sam_defect.fine_tuning.modules.bottleneck_adapter import (
+from sam_defect.fine_tuning.modules.adapter_utils import (
+    attach_adapters,
     adapter_parameters,
-    attach_bottleneck_adapters,
 )
 
 
@@ -40,11 +40,19 @@ class Sam1DecoderFineTuner(nn.Module):
         sam_checkpoint: Path,
         model_type: str = "vit_b",
         device: str | torch.device = "cuda",
+        adapter_position: str = "mlp",
+        adapter_bottleneck_dim: int = 64,
     ) -> None:
         super().__init__()
         sam_model_registry = import_sam_registry()
         self.sam = sam_model_registry[model_type](checkpoint=str(sam_checkpoint))
-        attach_bottleneck_adapters(self.sam.mask_decoder)
+        self.adapter_position = adapter_position
+        self.adapter_bottleneck_dim = adapter_bottleneck_dim
+        attach_adapters(
+            self.sam.mask_decoder,
+            adapter_position=adapter_position,
+            bottleneck_dim=adapter_bottleneck_dim,
+        )
         self.sam.to(device=device)
         self.freeze_for_adapter_training()
 

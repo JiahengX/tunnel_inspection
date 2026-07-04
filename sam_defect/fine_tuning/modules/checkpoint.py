@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from sam_defect.fine_tuning.modules.bottleneck_adapter import (
+from sam_defect.fine_tuning.modules.adapter_utils import (
     adapter_state_dict,
     load_adapter_state_dict,
 )
@@ -19,6 +19,8 @@ def save_adapter_checkpoint(
     epoch: int,
     val_iou: float,
     prompt_type: str,
+    adapter_position: str = "mlp",
+    adapter_bottleneck_dim: int | None = None,
 ) -> None:
     """Save only bottleneck adapter parameters."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -28,6 +30,8 @@ def save_adapter_checkpoint(
             "val_iou": val_iou,
             "prompt_type": prompt_type,
             "adapter_type": "bottleneck",
+            "adapter_position": adapter_position,
+            "adapter_bottleneck_dim": adapter_bottleneck_dim,
             "adapter": adapter_state_dict(mask_decoder),
         },
         path,
@@ -50,6 +54,8 @@ def save_training_checkpoint(
     epoch: int,
     best_iou: float,
     prompt_type: str,
+    adapter_position: str = "mlp",
+    adapter_bottleneck_dim: int | None = None,
 ) -> None:
     """Save adapter and optimizer state for interruption-safe training."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,6 +64,8 @@ def save_training_checkpoint(
         "best_iou": best_iou,
         "prompt_type": prompt_type,
         "adapter_type": "bottleneck",
+        "adapter_position": adapter_position,
+        "adapter_bottleneck_dim": adapter_bottleneck_dim,
         "adapter": adapter_state_dict(mask_decoder),
         "optimizer": optimizer.state_dict(),
     }
