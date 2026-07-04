@@ -16,7 +16,7 @@ from sam_defect.encoder_ft.modules.monitoring import (
     log_update_stats,
     snapshot_trainable_params,
 )
-from sam_defect.fine_tuning.modules.metrics import binary_metrics_from_logits
+from sam_defect.decoder_ft.modules.metrics import binary_metrics_from_logits
 
 
 def run_epoch(
@@ -35,7 +35,7 @@ def run_epoch(
     """Run one train or validation epoch."""
     is_train = optimizer is not None
     model.sam.image_encoder.train(mode=is_train)
-    model.sam.mask_decoder.train(mode=is_train)
+    model.sam.mask_decoder.eval()
     model.sam.prompt_encoder.eval()
 
     metric_totals = {"loss": 0.0, "iou": 0.0, "dice": 0.0, "precision": 0.0, "recall": 0.0}

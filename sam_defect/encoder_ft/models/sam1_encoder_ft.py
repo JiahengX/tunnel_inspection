@@ -1,4 +1,4 @@
-"""SAM1 wrapper for joint decoder-adapter and image-encoder fine-tuning."""
+"""SAM1 wrapper for image-encoder fine-tuning with the original decoder."""
 
 from __future__ import annotations
 
@@ -8,36 +8,26 @@ import torch
 from torch import nn
 
 from sam_defect.encoder_ft.modules.freezing import freeze_image_encoder_except_last_blocks
-from sam_defect.fine_tuning.models.sam1_decoder_ft import import_sam_registry
-from sam_defect.fine_tuning.modules.adapter_utils import adapter_parameters, attach_adapters
+from sam_defect.decoder_ft.models.sam1_decoder_ft import import_sam_registry
 
 
 class Sam1EncoderFineTuner(nn.Module):
-    """Train decoder adapters plus selected SAM1 image encoder layers."""
+    """Train selected SAM1 image encoder layers while keeping the original decoder frozen."""
 
     def __init__(
         self,
         sam_checkpoint: Path,
         model_type: str = "vit_b",
         device: str | torch.device = "cuda",
-        adapter_position: str = "mlp",
-        adapter_bottleneck_dim: int = 64,
         train_last_n: int = 3,
         train_neck: bool = True,
     ) -> None:
         super().__init__()
         sam_model_registry = import_sam_registry()
         self.sam = sam_model_registry[model_type](checkpoint=str(sam_checkpoint))
-        self.adapter_position = adapter_position
-        self.adapter_bottleneck_dim = adapter_bottleneck_dim
         self.train_last_n = train_last_n
         self.train_neck = train_neck
 
-        attach_adapters(
-            self.sam.mask_decoder,
-            adapter_position=adapter_position,
-            bottleneck_dim=adapter_bottleneck_dim,
-        )
         self.sam.to(device=device)
         self.freeze_for_encoder_ft()
 
@@ -50,12 +40,9 @@ class Sam1EncoderFineTuner(nn.Module):
         return self.sam.mask_decoder
 
     def freeze_for_encoder_ft(self) -> None:
-        """Freeze SAM except decoder adapters and selected image encoder layers."""
+        """Freeze SAM except selected image encoder layers."""
         for param in self.sam.parameters():
             param.requires_grad_(False)
-
-        for param in adapter_parameters(self.sam.mask_decoder):
-            param.requires_grad_(True)
 
         freeze_image_encoder_except_last_blocks(
             self.sam.image_encoder,
@@ -63,6 +50,7 @@ class Sam1EncoderFineTuner(nn.Module):
             train_neck=self.train_neck,
         )
         self.sam.prompt_encoder.eval()
+        self.sam.mask_decoder.eval()
 
     def parameter_summary(self) -> tuple[int, int, float]:
         total = sum(param.numel() for param in self.sam.parameters())

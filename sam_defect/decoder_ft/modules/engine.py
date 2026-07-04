@@ -10,9 +10,9 @@ from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from sam_defect.fine_tuning.models.sam1_decoder_ft import Sam1DecoderFineTuner
-from sam_defect.fine_tuning.modules.metrics import binary_metrics_from_logits
-from sam_defect.fine_tuning.modules.monitoring import (
+from sam_defect.decoder_ft.models.sam1_decoder_ft import Sam1DecoderFineTuner
+from sam_defect.decoder_ft.modules.metrics import binary_metrics_from_logits
+from sam_defect.decoder_ft.modules.monitoring import (
     compute_actual_update_stats,
     log_adapter_update_stats,
     snapshot_adapter_params,

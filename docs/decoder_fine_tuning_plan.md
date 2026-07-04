@@ -57,7 +57,7 @@ Val Split 评估
 
 sam_defect/
 
-└── fine_tuning/
+└── decoder_ft/
 
     ├── models/
     │
@@ -261,7 +261,7 @@ Loss = BCE + Dice
 
 Dice Loss 实现在：
 
-sam_defect/fine_tuning/modules/losses.py
+sam_defect/decoder_ft/modules/losses.py
 
 注意：
 
@@ -273,7 +273,7 @@ sam_defect/fine_tuning/modules/losses.py
 
 新增：
 
-sam_defect/fine_tuning/scripts/train_decoder.py
+sam_defect/decoder_ft/scripts/train_decoder.py
 
 train_decoder.py 只负责：
 
@@ -333,7 +333,7 @@ train_decoder.py 只负责：
 
 新增独立评估脚本：
 
-sam_defect/fine_tuning/scripts/eval_decoder.py
+sam_defect/decoder_ft/scripts/eval_decoder.py
 
 不修改原始 scripts/eval_sam1.py，避免影响已经完成的 SAM1 Baseline 评估流程。
 
@@ -599,7 +599,7 @@ queries = self.norm3(queries)
 实际实现位置：
 
 ```text
-sam_defect/fine_tuning/modules/bottleneck_adapter.py
+sam_defect/decoder_ft/modules/adapter/bottleneck_adapter.py
 ```
 
 其中：
@@ -628,7 +628,7 @@ for layer in mask_decoder.transformer.layers:
 调用注入的位置：
 
 ```text
-sam_defect/fine_tuning/models/sam1_decoder_ft.py
+sam_defect/decoder_ft/models/sam1_decoder_ft.py
 ```
 
 ```python

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from torch import nn
 
-from sam_defect.fine_tuning.modules.adapter_utils import adapter_parameters
-
 
 def freeze_image_encoder_except_last_blocks(
     image_encoder: nn.Module,
@@ -66,17 +64,11 @@ def image_encoder_neck_parameters(image_encoder: nn.Module) -> list[nn.Parameter
 
 def build_encoder_ft_param_groups(
     sam: nn.Module,
-    adapter_lr: float,
     image_encoder_lr: float,
     train_last_n: int = 3,
 ) -> list[dict]:
-    """Build optimizer parameter groups for decoder adapters and image encoder parts."""
+    """Build optimizer parameter groups for trainable image encoder parts."""
     groups: list[dict] = [
-        {
-            "name": "decoder_adapter",
-            "params": adapter_parameters(sam.mask_decoder),
-            "lr": adapter_lr,
-        },
         {
             "name": "image_encoder_last_blocks",
             "params": image_encoder_last_block_parameters(sam.image_encoder, train_last_n),

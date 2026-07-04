@@ -31,9 +31,9 @@ from scripts.eval_sam1 import (
     read_split,
     resolve_device,
 )
-from sam_defect.fine_tuning.modules.adapter_utils import attach_adapters
-from sam_defect.fine_tuning.modules.checkpoint import load_adapter_checkpoint
-from sam_defect.fine_tuning.modules.metrics import binary_metrics_from_masks
+from sam_defect.decoder_ft.modules.adapter.adapter_utils import attach_adapters
+from sam_defect.decoder_ft.modules.checkpoint import load_adapter_checkpoint
+from sam_defect.decoder_ft.modules.metrics import binary_metrics_from_masks
 
 
 FIELDNAMES = (

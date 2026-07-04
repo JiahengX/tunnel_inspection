@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from torch import Tensor, nn
 
-from sam_defect.fine_tuning.modules.block_end_adapter import attach_block_end_adapters
-from sam_defect.fine_tuning.modules.bottleneck_adapter import attach_bottleneck_adapters
+from sam_defect.decoder_ft.modules.adapter.block_end_adapter import attach_block_end_adapters
+from sam_defect.decoder_ft.modules.adapter.bottleneck_adapter import attach_bottleneck_adapters
 
 
 ADAPTER_PARAM_MARKERS = (".adapter.", ".block_end_adapter.")

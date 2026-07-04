@@ -18,24 +18,24 @@ if str(PROJECT_ROOT) not in sys.path:
 if str(PROJECT_ROOT / "sam1_origin") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "sam1_origin"))
 
-from sam_defect.fine_tuning.models.sam1_decoder_ft import Sam1DecoderFineTuner
-from sam_defect.fine_tuning.modules.adapter_utils import adapter_parameters
-from sam_defect.fine_tuning.modules.checkpoint import (
+from sam_defect.decoder_ft.models.sam1_decoder_ft import Sam1DecoderFineTuner
+from sam_defect.decoder_ft.modules.adapter.adapter_utils import adapter_parameters
+from sam_defect.decoder_ft.modules.checkpoint import (
     load_training_checkpoint,
     save_adapter_checkpoint,
     save_training_checkpoint,
 )
-from sam_defect.fine_tuning.modules.datasets import SamInstanceDataset, collate_samples
-from sam_defect.fine_tuning.modules.engine import run_epoch
-from sam_defect.fine_tuning.modules.losses import (
+from sam_defect.decoder_ft.modules.datasets import SamInstanceDataset, collate_samples
+from sam_defect.decoder_ft.modules.engine import run_epoch
+from sam_defect.decoder_ft.modules.losses import (
     BCEWithDiceContourLoss,
     BCEWithDiceLoss,
 )
-from sam_defect.fine_tuning.modules.tensorboard import (
+from sam_defect.decoder_ft.modules.tensorboard import (
     create_tensorboard_writer,
     log_epoch_metrics,
 )
-from sam_defect.fine_tuning.modules.utils import resolve_device, resolve_split_path, set_seed
+from sam_defect.decoder_ft.modules.utils import resolve_device, resolve_split_path, set_seed
 
 
 def parse_args() -> argparse.Namespace:

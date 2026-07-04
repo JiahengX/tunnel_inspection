@@ -21,7 +21,7 @@ from scripts.eval_sam1 import (
     polygon_to_mask,
     read_split,
 )
-from sam_defect.fine_tuning.modules.prompts import mask_to_jittered_box
+from sam_defect.decoder_ft.modules.prompts import mask_to_jittered_box
 
 
 def mask_to_padded_sam_target(mask: np.ndarray, image_size: int) -> torch.Tensor:

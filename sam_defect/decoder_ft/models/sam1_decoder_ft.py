@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from sam_defect.fine_tuning.modules.adapter_utils import (
+from sam_defect.decoder_ft.modules.adapter.adapter_utils import (
     attach_adapters,
     adapter_parameters,
 )

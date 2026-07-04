@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fine-tune SAM1 decoder adapters plus image encoder high-level layers."""
+"""Fine-tune SAM1 image encoder high-level layers with the original decoder."""
 
 from __future__ import annotations
 
@@ -29,13 +29,13 @@ from sam_defect.encoder_ft.modules.freezing import (
     build_encoder_ft_param_groups,
     print_trainable_parameter_names,
 )
-from sam_defect.fine_tuning.modules.datasets import SamInstanceDataset, collate_samples
-from sam_defect.fine_tuning.modules.losses import BCEWithDiceContourLoss, BCEWithDiceLoss
-from sam_defect.fine_tuning.modules.tensorboard import (
+from sam_defect.decoder_ft.modules.datasets import SamInstanceDataset, collate_samples
+from sam_defect.decoder_ft.modules.losses import BCEWithDiceContourLoss, BCEWithDiceLoss
+from sam_defect.decoder_ft.modules.tensorboard import (
     create_tensorboard_writer,
     log_epoch_metrics,
 )
-from sam_defect.fine_tuning.modules.utils import resolve_device, resolve_split_path, set_seed
+from sam_defect.decoder_ft.modules.utils import resolve_device, resolve_split_path, set_seed
 
 
 def parse_args() -> argparse.Namespace:
@@ -47,8 +47,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--val_dir", type=Path, default=Path("data/splits/val.txt"))
     parser.add_argument("--output_dir", type=Path, default=Path("outputs/checkpoint/encoder_ft"))
     parser.add_argument("--prompt_type", choices=("point", "box"), required=True)
-    parser.add_argument("--adapter_position", choices=("mlp", "block_end"), default="mlp")
-    parser.add_argument("--adapter_bottleneck_dim", type=int, default=64)
     parser.add_argument("--train_last_n", type=int, default=3)
     parser.add_argument("--train_neck", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument(
@@ -60,7 +58,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--use_weighted_sampler", action="store_true")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch_size", type=int, default=1)
-    parser.add_argument("--learning_rate", type=float, default=1e-4)
     parser.add_argument("--image_encoder_lr", type=float, default=1e-5)
     parser.add_argument("--weight_decay", type=float, default=1e-4)
     parser.add_argument("--num_workers", type=int, default=0)
@@ -132,8 +129,6 @@ def main() -> None:
         args.sam_checkpoint,
         args.model_type,
         device=device,
-        adapter_position=args.adapter_position,
-        adapter_bottleneck_dim=args.adapter_bottleneck_dim,
         train_last_n=args.train_last_n,
         train_neck=args.train_neck,
     )
@@ -186,7 +181,6 @@ def main() -> None:
     optimizer = torch.optim.AdamW(
         build_encoder_ft_param_groups(
             model.sam,
-            adapter_lr=args.learning_rate,
             image_encoder_lr=args.image_encoder_lr,
             train_last_n=args.train_last_n,
         ),
@@ -263,8 +257,6 @@ def main() -> None:
                     epoch=epoch,
                     val_iou=best_iou,
                     prompt_type=args.prompt_type,
-                    adapter_position=args.adapter_position,
-                    adapter_bottleneck_dim=args.adapter_bottleneck_dim,
                     train_last_n=args.train_last_n,
                     train_neck=args.train_neck,
                 )
@@ -277,8 +269,6 @@ def main() -> None:
                 epoch=epoch,
                 best_iou=best_iou,
                 prompt_type=args.prompt_type,
-                adapter_position=args.adapter_position,
-                adapter_bottleneck_dim=args.adapter_bottleneck_dim,
                 train_last_n=args.train_last_n,
                 train_neck=args.train_neck,
             )

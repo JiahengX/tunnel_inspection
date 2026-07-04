@@ -6,7 +6,7 @@ from types import MethodType
 
 from torch import Tensor, nn
 
-from sam_defect.fine_tuning.modules.bottleneck_adapter import BottleneckAdapter
+from sam_defect.decoder_ft.modules.adapter.bottleneck_adapter import BottleneckAdapter
 
 
 def _forward_with_block_end_adapter(

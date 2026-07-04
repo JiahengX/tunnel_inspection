@@ -104,5 +104,5 @@ freeze_image_encoder_except_last_blocks(
 - 尽量减少对现有代码的改动，仅增加参数冻结逻辑和 Optimizer 参数组。
 - 保证与当前训练代码兼容。
 - 训练的监测要与decoder的训练逻辑一样，比如tensorboard的监测
-- 其他逻辑和sam_defect/fine_tuning大致逻辑相同 然后生成一个同级文件夹叫encoder_ft
+- 其他逻辑和sam_defect/decoder_ft大致逻辑相同 然后生成一个同级文件夹叫encoder_ft
 - 你只负责生成代码不负责运行
