@@ -77,6 +77,12 @@ def parse_args() -> argparse.Namespace:
         default=1,
         help="Log trainable parameter update ratios to TensorBoard every N train batches.",
     )
+    parser.add_argument(
+        "--early_stop_patience",
+        type=int,
+        default=10,
+        help="Stop training after N consecutive epochs without val loss improvement. Set 0 to disable.",
+    )
     return parser.parse_args()
 
 
@@ -197,6 +203,8 @@ def main() -> None:
     writer = create_tensorboard_writer(args.output_dir, args.log_dir)
     start_epoch = 1
     best_iou = -1.0
+    best_val_loss = float("inf")
+    early_stop_wait = 0
 
     resume_path = args.resume
     if resume_path is None and args.auto_resume and last_path.exists():
@@ -274,6 +282,13 @@ def main() -> None:
             )
             log_epoch_metrics(writer, train_metrics, val_metrics, optimizer, best_iou, epoch)
 
+            val_loss = float(val_metrics["loss"])
+            if val_loss < best_val_loss:
+                best_val_loss = val_loss
+                early_stop_wait = 0
+            else:
+                early_stop_wait += 1
+
             if sampled_class_counts is not None:
                 print(f"Epoch {epoch}:")
                 for class_name in ("Water stain", "Crack", "Spalling"):
@@ -286,6 +301,12 @@ def main() -> None:
                 f"val_dice={val_metrics['dice']:.4f}"
             )
             print(f"Last checkpoint saved to: {last_path}")
+            if args.early_stop_patience > 0 and early_stop_wait >= args.early_stop_patience:
+                print(
+                    f"Early stopping triggered: val_loss did not improve for "
+                    f"{args.early_stop_patience} consecutive epochs."
+                )
+                break
     finally:
         writer.close()
 
