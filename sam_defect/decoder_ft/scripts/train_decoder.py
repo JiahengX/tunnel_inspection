@@ -56,6 +56,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--contour_loss_weight", type=float, default=0.2)
     parser.add_argument("--use_weighted_sampler", action="store_true")
+    parser.add_argument("--use_augmentation", action="store_true")
+    parser.add_argument("--warmup_aug_epochs", type=int, default=5)
+    parser.add_argument("--small_crop_prob", type=float, default=0.6)
+    parser.add_argument("--sample_weight_alpha", type=float, default=0.5)
+    parser.add_argument("--max_sample_weight", type=float, default=5.0)
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch_size", type=int, default=1)
     parser.add_argument("--learning_rate", type=float, default=1e-4)
@@ -151,6 +156,11 @@ def main() -> None:
         args.prompt_type,
         image_size,
         args.seed,
+        enable_augmentation=args.use_augmentation,
+        warmup_aug_epochs=args.warmup_aug_epochs,
+        small_crop_prob=args.small_crop_prob,
+        sample_weight_alpha=args.sample_weight_alpha,
+        max_sample_weight=args.max_sample_weight,
     )
     print(f"Train samples: {len(train_dataset)}")
 
@@ -161,6 +171,9 @@ def main() -> None:
         args.prompt_type,
         image_size,
         args.seed + 1,
+        enable_augmentation=False,
+        sample_weight_alpha=args.sample_weight_alpha,
+        max_sample_weight=args.max_sample_weight,
     )
     print(f"Val samples: {len(val_dataset)}")
 

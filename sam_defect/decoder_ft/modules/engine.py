@@ -41,6 +41,9 @@ def run_epoch(
     class_counts: Counter[str] = Counter()
     count = 0
 
+    if hasattr(loader.dataset, "set_epoch"):
+        loader.dataset.set_epoch(epoch)
+
     mode = "train" if is_train else "val"
     progress = tqdm(loader, desc=f"Epoch {epoch:03d} [{mode}]", dynamic_ncols=True)
     for batch_idx, batch in enumerate(progress):

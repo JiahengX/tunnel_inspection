@@ -9,7 +9,7 @@
 按病害类别采样：
 
 * Crack
-* Leakage
+* Water stain
 * Spalling
 
 升级为：
@@ -19,9 +19,9 @@
 * Small Crack
 * Medium Crack
 * Large Crack
-* Small Leakage
-* Medium Leakage
-* Large Leakage
+* Small Water stain
+* Medium Water stain
+* Large Water stain
 * Small Spalling
 * Medium Spalling
 * Large Spalling
@@ -59,7 +59,7 @@ Dataset
 原始病害类别：
 
 * Crack
-* Leakage
+* Water stain
 * Spalling
 
 每个类别内部单独按照 mask 面积三分位数划分：
@@ -76,7 +76,7 @@ Crack 类内部：
 * 中间的 1/3 → Medium Crack
 * 面积最大的 1/3 → Large Crack
 
-Leakage 和 Spalling 也分别独立做同样操作。
+Water stain 和 Spalling 也分别独立做同样操作。
 
 这样做比全数据集统一三分位数更合理，因为不同病害的天然面积分布不同。比如 crack 通常细长，leakage 可能面积更大，如果用全局三分位数，容易导致某些类别几乎都被划成 small 或 large。
 
@@ -150,7 +150,7 @@ train / val / test 重新按照 9 类做分层划分。
 每个训练 sample 都有一个 9 类标签，例如：
 
 * Small Crack
-* Medium Leakage
+* Medium Water stain
 * Large Spalling
 
 根据该 sample 所属 9 类，赋予对应采样权重。
@@ -327,32 +327,33 @@ Medium 和 Large 不需要重点放大。
 
 ---
 
-## 11. 随机种子与复现
+## 10. 随机种子与复现
 
-由于使用在线随机增强，需要固定随机种子。
+由于训练中使用 `WeightedRandomSampler` 和在线数据增强，需要固定随机种子，保证不同实验之间可以公平比较。
 
-需要固定：
+当前阶段建议使用**轻量复现模式**：
 
-* Python random seed
-* NumPy seed
-* PyTorch seed
-* CUDA seed
-* DataLoader worker seed
-
-同时建议：
-
+* 固定 Python random seed
+* 固定 NumPy seed
+* 固定 PyTorch seed
+* 固定 CUDA seed
+* 固定 DataLoader worker seed
 * 给 DataLoader 传入固定的 `torch.Generator`
 * 设置 `worker_init_fn`
-* 开启 `torch.backends.cudnn.deterministic = True`
-* 关闭 `torch.backends.cudnn.benchmark = False`
 
-注意：
+暂时不强制开启：
 
-更强复现性可能会降低训练速度。
+* `torch.backends.cudnn.deterministic = True`
+* `torch.backends.cudnn.benchmark = False`
+
+原因是当前仍处于调参和实验阶段，强复现可能降低训练速度。
+
+等最终方案确定后，再开启强复现设置，用于最终论文结果。
+
 
 ---
 
-## 12. 最终结构总结
+## 11. 最终结构总结
 
 最终训练结构为：
 
