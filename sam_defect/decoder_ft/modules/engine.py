@@ -31,6 +31,7 @@ def run_epoch(
     writer: SummaryWriter | None = None,
     monitor_interval: int = 1,
     track_class_counts: bool = False,
+    loss_space: int = 256,
 ) -> dict[str, object]:
     """Run one train or validation epoch."""
     is_train = optimizer is not None
@@ -56,23 +57,37 @@ def run_epoch(
                 prompt_type=prompt_type,
                 multimask_output=False,
             )
-            targets = torch.cat(
+            full_targets = torch.cat(
                 [
-                    F.interpolate(
-                        sample["target"].to(model.device),
-                        size=mask_logits.shape[-2:],
-                        mode="nearest",
-                    )
+                    sample["target"].to(model.device)
                     for sample in batch
                 ],
                 dim=0,
             )
-            if getattr(criterion, "accepts_batch", False):
-                loss = criterion(mask_logits, targets, batch=batch)
+            if loss_space == 1024:
+                logits_for_loss = F.interpolate(
+                    mask_logits,
+                    size=full_targets.shape[-2:],
+                    mode="bilinear",
+                    align_corners=False,
+                )
+                targets = full_targets
+            elif loss_space == 256:
+                logits_for_loss = mask_logits
+                targets = F.interpolate(
+                    full_targets,
+                    size=mask_logits.shape[-2:],
+                    mode="nearest",
+                )
             else:
-                loss = criterion(mask_logits, targets)
+                raise ValueError(f"Unsupported loss_space: {loss_space}")
 
-        metrics = binary_metrics_from_logits(mask_logits, targets)
+            if getattr(criterion, "accepts_batch", False):
+                loss = criterion(logits_for_loss, targets, batch=batch)
+            else:
+                loss = criterion(logits_for_loss, targets)
+
+        metrics = binary_metrics_from_logits(logits_for_loss, targets)
 
         batch_size = len(batch)
         if is_train and track_class_counts:

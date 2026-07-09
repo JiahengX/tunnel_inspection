@@ -14,6 +14,7 @@
 - BCE 使用前景权重：`pos_weight = 2.0`；
 - 用 BoundaryLoss 替换当前的 MorphologyContourLoss；
 - 启用在线数据增强。
+- box prompt 默认使用标注的 exact bbox，不再默认使用 jittered box。
 
 ---
 
@@ -236,10 +237,13 @@ Experiment E:
 只在 Block 0 结束后插入一个 block-end adapter，lr=5e-5
 
 Experiment F:
-只在 Block 1 结束后插入一个 block-end adapter，lr=1e-5
+只在 Block 1 结束后插入一个 block-end adapter，loss_space=1024
+
+Experiment G:
+只在 Block 0 结束后插入一个 block-end adapter，用于对比 adapter 位置
 ```
 
-Experiment D / E / F 是三卡并行的 adapter 位置和学习率消融，目标是降低 adapter 存在感，判断是否能在保留 SAM1 原始 decoder 能力的基础上获得小幅提升。
+Experiment D / E / F 是三卡并行的 adapter 位置和 loss 空间消融，目标是降低 adapter 存在感，并判断 1024 padded loss 是否能让训练目标更接近最终 eval。
 
 统一配置：
 
@@ -247,6 +251,7 @@ Experiment D / E / F 是三卡并行的 adapter 位置和学习率消融，目�
 adapter_position = block_end
 adapter_bottleneck_dim = 32
 loss = InstanceDice + BCE(pos_weight=1.0)
+box prompt = exact bbox
 no WeightedSampler
 no subgroup loss weight
 no BoundaryLoss
@@ -258,10 +263,35 @@ no data augmentation
 ```text
 Experiment D: adapter_layers = 1, learning_rate = 5e-5
 Experiment E: adapter_layers = 0, learning_rate = 5e-5
-Experiment F: adapter_layers = 1, learning_rate = 1e-5
+Experiment F: adapter_layers = 1, learning_rate = 5e-5, loss_space = 1024
+Experiment G: adapter_layers = 0, learning_rate = 5e-5
 ```
 
-代码层面需要新增 `--adapter_layers` 参数。train 和 eval 必须使用相同的 `adapter_position`、`adapter_layers` 和 `adapter_bottleneck_dim`。
+代码层面需要支持：
+
+```text
+--adapter_layers
+--loss_space 256 / 1024
+--box_jitter
+```
+
+其中 `--box_jitter` 只用于恢复旧的随机 box 逻辑；默认不传时使用 exact bbox。
+
+train 和 eval 必须使用相同的 `adapter_position`、`adapter_layers` 和 `adapter_bottleneck_dim`。
+
+1024 loss 逻辑：
+
+```text
+decoder logits: 256x256
+-> bilinear upsample to 1024x1024 padded space
+-> compare with 1024x1024 padded GT mask
+```
+
+这个设计更接近 SAM 官方 postprocess 的第一步：
+
+```text
+256 low-res mask -> 1024 padded mask -> crop padding -> original image size
+```
 
 ---
 

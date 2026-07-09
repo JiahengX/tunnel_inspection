@@ -207,8 +207,9 @@ class InstanceBCEDiceBoundaryLoss(nn.Module):
             reduction="none",
         ).flatten(1).mean(dim=1)
         dice = self.dice(logits, targets)
-        boundary = self.boundary(logits, targets)
-        loss = bce + dice + self.boundary_weight * boundary
+        loss = bce + dice
+        if self.boundary_weight != 0:
+            loss = loss + self.boundary_weight * self.boundary(logits, targets)
 
         if self.subgroup_weights and batch is not None:
             weights = [

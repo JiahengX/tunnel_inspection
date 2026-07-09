@@ -64,6 +64,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--contour_loss_weight", type=float, default=0.2)
     parser.add_argument("--boundary_loss_weight", type=float, default=0.05)
     parser.add_argument("--bce_pos_weight", type=float, default=2.0)
+    parser.add_argument("--loss_space", type=int, choices=(256, 1024), default=256)
     parser.add_argument("--use_subgroup_loss_weight", action="store_true")
     parser.add_argument(
         "--subgroup_metrics_csv",
@@ -299,6 +300,7 @@ def main() -> None:
                 writer=writer,
                 monitor_interval=args.monitor_interval,
                 track_class_counts=args.use_weighted_sampler,
+                loss_space=args.loss_space,
             )
             sampled_class_counts = train_metrics.pop("class_counts", None)
             with torch.no_grad():
@@ -311,6 +313,7 @@ def main() -> None:
                     epoch,
                     scaler=None,
                     use_amp=use_amp,
+                    loss_space=args.loss_space,
                 )
 
             if val_metrics["iou"] > best_iou:
