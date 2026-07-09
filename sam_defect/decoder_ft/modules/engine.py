@@ -67,7 +67,10 @@ def run_epoch(
                 ],
                 dim=0,
             )
-            loss = criterion(mask_logits, targets)
+            if getattr(criterion, "accepts_batch", False):
+                loss = criterion(mask_logits, targets, batch=batch)
+            else:
+                loss = criterion(mask_logits, targets)
 
         metrics = binary_metrics_from_logits(mask_logits, targets)
 

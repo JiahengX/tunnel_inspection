@@ -30,6 +30,8 @@ from sam_defect.decoder_ft.modules.engine import run_epoch
 from sam_defect.decoder_ft.modules.losses import (
     BCEWithDiceContourLoss,
     BCEWithDiceLoss,
+    InstanceBCEDiceBoundaryLoss,
+    load_subgroup_loss_weights,
 )
 from sam_defect.decoder_ft.modules.tensorboard import (
     create_tensorboard_writer,
@@ -51,10 +53,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--adapter_bottleneck_dim", type=int, default=64)
     parser.add_argument(
         "--loss_type",
-        choices=("bce_dice", "bce_dice_contour"),
+        choices=("bce_dice", "bce_dice_contour", "instance_bce_dice_boundary"),
         default="bce_dice",
     )
     parser.add_argument("--contour_loss_weight", type=float, default=0.2)
+    parser.add_argument("--boundary_loss_weight", type=float, default=0.05)
+    parser.add_argument("--bce_pos_weight", type=float, default=2.0)
+    parser.add_argument("--use_subgroup_loss_weight", action="store_true")
+    parser.add_argument(
+        "--subgroup_metrics_csv",
+        type=Path,
+        default=Path("outputs/analysis/9/eval_origin_sam1_box/subgroup_metrics.csv"),
+    )
+    parser.add_argument("--subgroup_loss_alpha", type=float, default=0.5)
+    parser.add_argument("--subgroup_loss_min_weight", type=float, default=0.75)
+    parser.add_argument("--subgroup_loss_max_weight", type=float, default=2.0)
     parser.add_argument("--use_weighted_sampler", action="store_true")
     parser.add_argument("--use_augmentation", action="store_true")
     parser.add_argument("--warmup_aug_epochs", type=int, default=5)
@@ -122,11 +135,30 @@ def build_weighted_sampler(dataset: SamInstanceDataset, seed: int) -> WeightedRa
     )
 
 
-def build_criterion(loss_type: str, contour_loss_weight: float) -> torch.nn.Module:
+def build_criterion(args: argparse.Namespace) -> torch.nn.Module:
+    loss_type = args.loss_type
     if loss_type == "bce_dice":
         return BCEWithDiceLoss()
     if loss_type == "bce_dice_contour":
-        return BCEWithDiceContourLoss(contour_weight=contour_loss_weight)
+        return BCEWithDiceContourLoss(contour_weight=args.contour_loss_weight)
+    if loss_type == "instance_bce_dice_boundary":
+        subgroup_weights = None
+        if args.use_subgroup_loss_weight:
+            subgroup_weights = load_subgroup_loss_weights(
+                args.subgroup_metrics_csv,
+                args.prompt_type,
+                alpha=args.subgroup_loss_alpha,
+                min_weight=args.subgroup_loss_min_weight,
+                max_weight=args.subgroup_loss_max_weight,
+            )
+            print("Subgroup loss weights:")
+            for group_name, weight in sorted(subgroup_weights.items()):
+                print(f"{group_name}: {weight:.4f}")
+        return InstanceBCEDiceBoundaryLoss(
+            pos_weight=args.bce_pos_weight,
+            boundary_weight=args.boundary_loss_weight,
+            subgroup_weights=subgroup_weights,
+        )
     raise ValueError(f"Unsupported loss type: {loss_type}")
 
 
@@ -195,7 +227,7 @@ def main() -> None:
         pin_memory=pin_memory,
     )
 
-    criterion = build_criterion(args.loss_type, args.contour_loss_weight)
+    criterion = build_criterion(args)
     optimizer = torch.optim.AdamW(
         adapter_parameters(model.sam.mask_decoder),
         lr=args.learning_rate,
