@@ -35,6 +35,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--prompt_type", choices=("point", "box"), default="box")
     parser.add_argument("--batch_size", type=int, default=4)
     parser.add_argument("--num_workers", type=int, default=2)
+    parser.add_argument("--box_jitter", action="store_true", help="Use the old jittered-box train prompt logic.")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--gpu_id", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
@@ -113,6 +114,7 @@ def main() -> None:
         sam.image_encoder.img_size,
         args.seed,
         enable_augmentation=False,
+        box_jitter=args.box_jitter,
     )
     loader = DataLoader(
         dataset,

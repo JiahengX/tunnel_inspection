@@ -80,6 +80,7 @@ class SamInstanceDataset(Dataset):
         rotation_degree: float = 5.0,
         sample_weight_alpha: float = 0.5,
         max_sample_weight: float = 5.0,
+        box_jitter: bool = False,
     ) -> None:
         self.data_dir = data_dir
         self.prompt_type = prompt_type
@@ -93,6 +94,7 @@ class SamInstanceDataset(Dataset):
         self.rotation_degree = rotation_degree
         self.sample_weight_alpha = sample_weight_alpha
         self.max_sample_weight = max_sample_weight
+        self.box_jitter = box_jitter
         self.current_epoch = 0
         self.samples = self._collect_samples(split_file)
         self._assign_size_groups()
@@ -309,7 +311,7 @@ class SamInstanceDataset(Dataset):
             item["point_coords"] = torch.as_tensor(point_coords[None, :, :], dtype=torch.float32)
             item["point_labels"] = torch.as_tensor(point_labels[None, :], dtype=torch.int64)
         else:
-            box = mask_to_jittered_box(mask, self.rng)
+            box = mask_to_jittered_box(mask, self.rng) if self.box_jitter else np.asarray(instance.bbox, dtype=np.float32)
             box = self.transform.apply_boxes(box[None, :], (height, width))
             item["box"] = torch.as_tensor(box, dtype=torch.float32)
 

@@ -74,6 +74,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--subgroup_loss_min_weight", type=float, default=0.75)
     parser.add_argument("--subgroup_loss_max_weight", type=float, default=2.0)
     parser.add_argument("--use_weighted_sampler", action="store_true")
+    parser.add_argument("--box_jitter", action="store_true", help="Use random jittered box prompts during training.")
     parser.add_argument("--use_augmentation", action="store_true")
     parser.add_argument("--warmup_aug_epochs", type=int, default=5)
     parser.add_argument("--small_crop_prob", type=float, default=0.6)
@@ -206,6 +207,7 @@ def main() -> None:
         small_crop_prob=args.small_crop_prob,
         sample_weight_alpha=args.sample_weight_alpha,
         max_sample_weight=args.max_sample_weight,
+        box_jitter=args.box_jitter,
     )
     print(f"Train samples: {len(train_dataset)}")
 
@@ -219,6 +221,7 @@ def main() -> None:
         enable_augmentation=False,
         sample_weight_alpha=args.sample_weight_alpha,
         max_sample_weight=args.max_sample_weight,
+        box_jitter=False,
     )
     print(f"Val samples: {len(val_dataset)}")
 
