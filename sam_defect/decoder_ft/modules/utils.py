@@ -31,10 +31,19 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def resolve_device(device: str) -> str:
-    """Use CPU when CUDA was requested but is unavailable."""
+def resolve_device(device: str, gpu_id: int | None = None) -> str:
+    """Resolve the runtime device and optionally bind the process to one GPU."""
+    if gpu_id is not None and not device.startswith("cuda"):
+        raise ValueError("--gpu_id can only be used with a CUDA device.")
     if device.startswith("cuda") and not torch.cuda.is_available():
         warnings.warn("CUDA is unavailable; falling back to CPU.", stacklevel=2)
         return "cpu"
+    if gpu_id is not None:
+        gpu_count = torch.cuda.device_count()
+        if not 0 <= gpu_id < gpu_count:
+            raise ValueError(
+                f"Invalid --gpu_id {gpu_id}; available CUDA GPU IDs are 0 to {gpu_count - 1}."
+            )
+        torch.cuda.set_device(gpu_id)
+        return f"cuda:{gpu_id}"
     return device
-

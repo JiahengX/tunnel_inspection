@@ -87,6 +87,12 @@ def parse_args() -> argparse.Namespace:
         help="Resume from output_dir/last_checkpoint.pt when it exists.",
     )
     parser.add_argument("--device", default="cuda")
+    parser.add_argument(
+        "--gpu_id",
+        type=int,
+        default=None,
+        help="CUDA GPU ID for this training process, for example 0, 1, or 2.",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--log_dir", type=Path, default=None)
     parser.add_argument(
@@ -165,7 +171,8 @@ def build_criterion(args: argparse.Namespace) -> torch.nn.Module:
 def main() -> None:
     args = parse_args()
     set_seed(args.seed)
-    device = resolve_device(args.device)
+    device = resolve_device(args.device, args.gpu_id)
+    print(f"Training device: {device}")
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     model = Sam1DecoderFineTuner(
