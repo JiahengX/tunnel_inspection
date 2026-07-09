@@ -228,7 +228,40 @@ InstanceDice + BCE(pos_weight=2.0) + BoundaryLoss(0.05) + subgroup loss weight
 
 Experiment C:
 在 Experiment B 的基础上启用 data augmentation
+
+Experiment D:
+只在 Block 1 结束后插入一个 block-end adapter，lr=5e-5
+
+Experiment E:
+只在 Block 0 结束后插入一个 block-end adapter，lr=5e-5
+
+Experiment F:
+只在 Block 1 结束后插入一个 block-end adapter，lr=1e-5
 ```
+
+Experiment D / E / F 是三卡并行的 adapter 位置和学习率消融，目标是降低 adapter 存在感，判断是否能在保留 SAM1 原始 decoder 能力的基础上获得小幅提升。
+
+统一配置：
+
+```text
+adapter_position = block_end
+adapter_bottleneck_dim = 32
+loss = InstanceDice + BCE(pos_weight=1.0)
+no WeightedSampler
+no subgroup loss weight
+no BoundaryLoss
+no data augmentation
+```
+
+差异配置：
+
+```text
+Experiment D: adapter_layers = 1, learning_rate = 5e-5
+Experiment E: adapter_layers = 0, learning_rate = 5e-5
+Experiment F: adapter_layers = 1, learning_rate = 1e-5
+```
+
+代码层面需要新增 `--adapter_layers` 参数。train 和 eval 必须使用相同的 `adapter_position`、`adapter_layers` 和 `adapter_bottleneck_dim`。
 
 ---
 

@@ -50,6 +50,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output_dir", type=Path, default=Path("outputs/sam1_decoder_ft"))
     parser.add_argument("--prompt_type", choices=("point", "box"), required=True)
     parser.add_argument("--adapter_position", choices=("mlp", "block_end"), default="mlp")
+    parser.add_argument(
+        "--adapter_layers",
+        default=None,
+        help="Comma-separated transformer block indices, for example 1 or 0,1. Default: all blocks.",
+    )
     parser.add_argument("--adapter_bottleneck_dim", type=int, default=64)
     parser.add_argument(
         "--loss_type",
@@ -181,6 +186,7 @@ def main() -> None:
         device=device,
         adapter_position=args.adapter_position,
         adapter_bottleneck_dim=args.adapter_bottleneck_dim,
+        adapter_layers=args.adapter_layers,
     )
     total, trainable, ratio = model.parameter_summary()
     print(f"Total parameters: {total}")
@@ -314,6 +320,7 @@ def main() -> None:
                     prompt_type=args.prompt_type,
                     adapter_position=args.adapter_position,
                     adapter_bottleneck_dim=args.adapter_bottleneck_dim,
+                    adapter_layers=args.adapter_layers,
                 )
 
             save_training_checkpoint(
@@ -326,6 +333,7 @@ def main() -> None:
                 prompt_type=args.prompt_type,
                 adapter_position=args.adapter_position,
                 adapter_bottleneck_dim=args.adapter_bottleneck_dim,
+                adapter_layers=args.adapter_layers,
             )
             log_epoch_metrics(writer, train_metrics, val_metrics, optimizer, best_iou, epoch)
 

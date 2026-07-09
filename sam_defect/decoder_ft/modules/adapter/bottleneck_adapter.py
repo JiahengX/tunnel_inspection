@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from types import MethodType
 
 import torch
@@ -67,9 +68,18 @@ def attach_bottleneck_adapters(
     mask_decoder: nn.Module,
     embed_dim: int = 256,
     bottleneck_dim: int = 64,
+    layer_indices: Iterable[int] | None = None,
 ) -> None:
     """Attach bottleneck adapters after each TwoWayTransformer block MLP."""
-    for layer in mask_decoder.transformer.layers:
+    layers = mask_decoder.transformer.layers
+    selected = set(range(len(layers))) if layer_indices is None else set(layer_indices)
+    invalid = selected.difference(range(len(layers)))
+    if invalid:
+        raise ValueError(f"Invalid adapter layer indices: {sorted(invalid)}")
+
+    for index, layer in enumerate(layers):
+        if index not in selected:
+            continue
         if not hasattr(layer, "adapter"):
             layer.adapter = BottleneckAdapter(embed_dim, bottleneck_dim)
         layer.forward = MethodType(_forward_with_bottleneck_adapter, layer)

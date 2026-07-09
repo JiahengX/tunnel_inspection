@@ -31,7 +31,7 @@ from scripts.eval_sam1 import (
     read_split,
     resolve_device,
 )
-from sam_defect.decoder_ft.modules.adapter.adapter_utils import attach_adapters
+from sam_defect.decoder_ft.modules.adapter.adapter_utils import attach_adapters, parse_adapter_layers
 from sam_defect.decoder_ft.modules.checkpoint import load_adapter_checkpoint
 from sam_defect.decoder_ft.modules.metrics import binary_metrics_from_masks
 
@@ -67,6 +67,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model_type", default="vit_b")
     parser.add_argument("--prompt_type", choices=("point", "box"), required=True)
     parser.add_argument("--adapter_position", choices=("mlp", "block_end"), default="mlp")
+    parser.add_argument(
+        "--adapter_layers",
+        default=None,
+        help="Comma-separated transformer block indices used during training.",
+    )
     parser.add_argument("--adapter_bottleneck_dim", type=int, default=64)
     parser.add_argument("--output_dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
@@ -139,6 +144,7 @@ def load_fine_tuned_predictor(args: argparse.Namespace):
         predictor.model.mask_decoder,
         adapter_position=args.adapter_position,
         bottleneck_dim=args.adapter_bottleneck_dim,
+        layer_indices=parse_adapter_layers(args.adapter_layers),
     )
     predictor.model.to(device=device)
     load_adapter_checkpoint(args.adapter_checkpoint, predictor.model.mask_decoder, device)

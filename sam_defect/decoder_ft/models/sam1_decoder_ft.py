@@ -11,6 +11,7 @@ from torch import nn
 from sam_defect.decoder_ft.modules.adapter.adapter_utils import (
     attach_adapters,
     adapter_parameters,
+    parse_adapter_layers,
 )
 
 
@@ -42,16 +43,19 @@ class Sam1DecoderFineTuner(nn.Module):
         device: str | torch.device = "cuda",
         adapter_position: str = "mlp",
         adapter_bottleneck_dim: int = 64,
+        adapter_layers: str | None = None,
     ) -> None:
         super().__init__()
         sam_model_registry = import_sam_registry()
         self.sam = sam_model_registry[model_type](checkpoint=str(sam_checkpoint))
         self.adapter_position = adapter_position
         self.adapter_bottleneck_dim = adapter_bottleneck_dim
+        self.adapter_layers = parse_adapter_layers(adapter_layers)
         attach_adapters(
             self.sam.mask_decoder,
             adapter_position=adapter_position,
             bottleneck_dim=adapter_bottleneck_dim,
+            layer_indices=self.adapter_layers,
         )
         self.sam.to(device=device)
         self.freeze_for_adapter_training()

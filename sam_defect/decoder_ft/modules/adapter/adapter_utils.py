@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from torch import Tensor, nn
 
 from sam_defect.decoder_ft.modules.adapter.block_end_adapter import attach_block_end_adapters
@@ -16,14 +18,25 @@ def attach_adapters(
     adapter_position: str = "mlp",
     embed_dim: int = 256,
     bottleneck_dim: int = 64,
+    layer_indices: Iterable[int] | None = None,
 ) -> None:
     if adapter_position == "mlp":
-        attach_bottleneck_adapters(mask_decoder, embed_dim, bottleneck_dim)
+        attach_bottleneck_adapters(mask_decoder, embed_dim, bottleneck_dim, layer_indices)
         return
     if adapter_position == "block_end":
-        attach_block_end_adapters(mask_decoder, embed_dim, bottleneck_dim)
+        attach_block_end_adapters(mask_decoder, embed_dim, bottleneck_dim, layer_indices)
         return
     raise ValueError(f"Unsupported adapter position: {adapter_position}")
+
+
+def parse_adapter_layers(value: str | None) -> tuple[int, ...] | None:
+    """Parse comma-separated adapter layer indices; None means all layers."""
+    if value is None or value.strip() == "":
+        return None
+    try:
+        return tuple(int(item.strip()) for item in value.split(",") if item.strip() != "")
+    except ValueError as exc:
+        raise ValueError(f"Invalid adapter layer list: {value}") from exc
 
 
 def adapter_parameters(mask_decoder: nn.Module) -> list[nn.Parameter]:

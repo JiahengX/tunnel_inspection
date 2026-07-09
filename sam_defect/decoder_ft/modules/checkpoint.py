@@ -21,6 +21,7 @@ def save_adapter_checkpoint(
     prompt_type: str,
     adapter_position: str = "mlp",
     adapter_bottleneck_dim: int | None = None,
+    adapter_layers: str | None = None,
 ) -> None:
     """Save only bottleneck adapter parameters."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -32,6 +33,7 @@ def save_adapter_checkpoint(
             "adapter_type": "bottleneck",
             "adapter_position": adapter_position,
             "adapter_bottleneck_dim": adapter_bottleneck_dim,
+            "adapter_layers": adapter_layers,
             "adapter": adapter_state_dict(mask_decoder),
         },
         path,
@@ -56,6 +58,7 @@ def save_training_checkpoint(
     prompt_type: str,
     adapter_position: str = "mlp",
     adapter_bottleneck_dim: int | None = None,
+    adapter_layers: str | None = None,
 ) -> None:
     """Save adapter and optimizer state for interruption-safe training."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,6 +69,7 @@ def save_training_checkpoint(
         "adapter_type": "bottleneck",
         "adapter_position": adapter_position,
         "adapter_bottleneck_dim": adapter_bottleneck_dim,
+        "adapter_layers": adapter_layers,
         "adapter": adapter_state_dict(mask_decoder),
         "optimizer": optimizer.state_dict(),
     }
