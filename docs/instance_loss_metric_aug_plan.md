@@ -263,6 +263,13 @@ Experiment H 在 48 epoch 时已经接近或超过 Experiment F，并且仍有�
 
 Experiment I / K / L 以 Experiment H 的结构为基线，继续做轻量增益消融。每次只改一个因素，避免无法判断提升来自前景权重、边界约束还是数据增强。
 
+I / K / L 使用 step learning rate：
+
+```text
+epoch 1-10: learning_rate = 1e-4
+epoch 11-70: learning_rate = 5e-5
+```
+
 统一配置：
 
 ```text
@@ -283,9 +290,9 @@ Experiment E: adapter_layers = 0, learning_rate = 5e-5
 Experiment F: adapter_layers = 1, adapter_bottleneck_dim = 32, learning_rate = 5e-5, loss_space = 1024
 Experiment H: adapter_layers = 1, adapter_bottleneck_dim = 16, learning_rate = 5e-5, loss_space = 1024
 Experiment J: train_target = output_head, learning_rate = 5e-5, loss_space = 1024
-Experiment I: same as H, bce_pos_weight = 1.5
-Experiment K: same as H, boundary_loss_weight = 0.01
-Experiment L: same as H, use_augmentation = true, warmup_aug_epochs = 5, small_crop_prob = 0.6
+Experiment I: same as H, bce_pos_weight = 1.5, lr_schedule = step
+Experiment K: same as H, boundary_loss_weight = 0.01, lr_schedule = step
+Experiment L: same as H, use_augmentation = true, warmup_aug_epochs = 5, small_crop_prob = 0.6, lr_schedule = step
 ```
 
 代码层面需要支持：
@@ -297,6 +304,9 @@ Experiment L: same as H, use_augmentation = true, warmup_aug_epochs = 5, small_c
 --bce_pos_weight
 --boundary_loss_weight
 --use_augmentation
+--lr_schedule step
+--lr_decay_epoch
+--lr_after_decay
 ```
 
 其中 `--box_jitter` 只用于恢复旧的随机 box 逻辑；默认不传时使用 exact bbox。

@@ -84,6 +84,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch_size", type=int, default=1)
     parser.add_argument("--learning_rate", type=float, default=1e-4)
+    parser.add_argument("--lr_schedule", choices=("none", "step"), default="none")
+    parser.add_argument("--lr_decay_epoch", type=int, default=10)
+    parser.add_argument("--lr_after_decay", type=float, default=5e-5)
     parser.add_argument("--weight_decay", type=float, default=1e-4)
     parser.add_argument("--num_workers", type=int, default=0)
     parser.add_argument("--amp", action="store_true", help="Use CUDA automatic mixed precision.")
@@ -173,6 +176,16 @@ def build_criterion(args: argparse.Namespace) -> torch.nn.Module:
             subgroup_weights=subgroup_weights,
         )
     raise ValueError(f"Unsupported loss type: {loss_type}")
+
+
+def set_epoch_learning_rate(optimizer: torch.optim.Optimizer, args: argparse.Namespace, epoch: int) -> float:
+    if args.lr_schedule == "step" and epoch > args.lr_decay_epoch:
+        lr = args.lr_after_decay
+    else:
+        lr = args.learning_rate
+    for group in optimizer.param_groups:
+        group["lr"] = lr
+    return lr
 
 
 def main() -> None:
@@ -289,6 +302,7 @@ def main() -> None:
     print("Start training...")
     try:
         for epoch in range(start_epoch, args.epochs + 1):
+            current_lr = set_epoch_learning_rate(optimizer, args, epoch)
             train_metrics = run_epoch(
                 model,
                 train_loader,
@@ -360,6 +374,7 @@ def main() -> None:
 
             print(
                 f"Epoch {epoch:03d} | "
+                f"lr={current_lr:.2e} | "
                 f"train_loss={train_metrics['loss']:.4f} | "
                 f"val_iou={val_metrics['iou']:.4f} | "
                 f"val_dice={val_metrics['dice']:.4f}"
