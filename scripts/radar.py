@@ -20,6 +20,38 @@ except ImportError as exc:
 
 DEFECT_LABELS = ("Crack", "Spalling", "Water stain")
 SIZE_BUCKETS = ("small", "medium", "large")
+RADAR_COLORS = (
+    "#1f77b4",
+    "#ff7f0e",
+    "#2ca02c",
+    "#d62728",
+    "#9467bd",
+    "#8c564b",
+    "#e377c2",
+    "#7f7f7f",
+    "#bcbd22",
+    "#17becf",
+    "#000000",
+    "#377eb8",
+    "#4daf4a",
+    "#984ea3",
+    "#ff7f00",
+    "#ffff33",
+    "#a65628",
+    "#f781bf",
+    "#999999",
+    "#66c2a5",
+    "#fc8d62",
+    "#8da0cb",
+    "#e78ac3",
+    "#a6d854",
+    "#ffd92f",
+    "#e5c494",
+    "#b3b3b3",
+    "#1b9e77",
+    "#d95f02",
+    "#7570b3",
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -61,11 +93,12 @@ def plot_radar(series_by_name: dict[str, pd.Series], metric: str, output_path: P
     angles += angles[:1]
 
     fig, ax = plt.subplots(figsize=(8.5, 8.5), subplot_kw={"polar": True})
-    for name, values in series_by_name.items():
+    for idx, (name, values) in enumerate(series_by_name.items()):
         plot_values = values.fillna(0.0).clip(0.0, 1.0).tolist()
         plot_values += plot_values[:1]
-        ax.plot(angles, plot_values, linewidth=2, label=name)
-        ax.fill(angles, plot_values, alpha=0.08)
+        color = RADAR_COLORS[idx % len(RADAR_COLORS)]
+        ax.plot(angles, plot_values, linewidth=2, label=name, color=color)
+        ax.fill(angles, plot_values, alpha=0.08, color=color)
 
     ax.set_xticks(angles[:-1])
     ax.set_xticklabels([display_label(label) for label in labels], fontsize=9)

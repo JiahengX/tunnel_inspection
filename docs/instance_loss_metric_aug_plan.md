@@ -244,17 +244,29 @@ Experiment H:
 
 Experiment J:
 不插 transformer adapter，只训练 mask decoder 的输出头，loss_space=1024
+
+Experiment I:
+在 Experiment H 的结构基础上，只把 bce_pos_weight 调到 1.5
+
+Experiment K:
+在 Experiment H 的结构基础上，只加入 BoundaryLoss，boundary_loss_weight=0.01
+
+Experiment L:
+在 Experiment H 的结构基础上，只启用 data augmentation
 ```
 
 Experiment D / E / F 是三卡并行的 adapter 位置和 loss 空间消融，目标是降低 adapter 存在感，并判断 1024 padded loss 是否能让训练目标更接近最终 eval。
 
 Experiment H / J 继续围绕“降低对原始 SAM1 decoder 的破坏”做消融。H 进一步降低 adapter 容量；J 完全不改 TwoWayTransformer，只训练 mask decoder 后面的输出头。
 
+Experiment H 在 48 epoch 时已经接近或超过 Experiment F，并且仍有上升趋势。为了节省实验时间，不继续补满 H 到 70 epoch，先把 H 的结构作为新的轻量基线。
+
+Experiment I / K / L 以 Experiment H 的结构为基线，继续做轻量增益消融。每次只改一个因素，避免无法判断提升来自前景权重、边界约束还是数据增强。
+
 统一配置：
 
 ```text
 adapter_position = block_end
-adapter_bottleneck_dim = 32
 loss = InstanceDice + BCE(pos_weight=1.0)
 box prompt = exact bbox
 no WeightedSampler
@@ -268,9 +280,12 @@ no data augmentation
 ```text
 Experiment D: adapter_layers = 1, learning_rate = 5e-5
 Experiment E: adapter_layers = 0, learning_rate = 5e-5
-Experiment F: adapter_layers = 1, learning_rate = 5e-5, loss_space = 1024
+Experiment F: adapter_layers = 1, adapter_bottleneck_dim = 32, learning_rate = 5e-5, loss_space = 1024
 Experiment H: adapter_layers = 1, adapter_bottleneck_dim = 16, learning_rate = 5e-5, loss_space = 1024
 Experiment J: train_target = output_head, learning_rate = 5e-5, loss_space = 1024
+Experiment I: same as H, bce_pos_weight = 1.5
+Experiment K: same as H, boundary_loss_weight = 0.01
+Experiment L: same as H, use_augmentation = true, warmup_aug_epochs = 5, small_crop_prob = 0.6
 ```
 
 代码层面需要支持：
@@ -279,6 +294,9 @@ Experiment J: train_target = output_head, learning_rate = 5e-5, loss_space = 102
 --adapter_layers
 --loss_space 256 / 1024
 --box_jitter
+--bce_pos_weight
+--boundary_loss_weight
+--use_augmentation
 ```
 
 其中 `--box_jitter` 只用于恢复旧的随机 box 逻辑；默认不传时使用 exact bbox。
