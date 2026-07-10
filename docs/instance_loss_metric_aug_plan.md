@@ -239,11 +239,16 @@ Experiment E:
 Experiment F:
 只在 Block 1 结束后插入一个 block-end adapter，loss_space=1024
 
-Experiment G:
-只在 Block 0 结束后插入一个 block-end adapter，用于对比 adapter 位置
+Experiment H:
+只在 Block 1 结束后插入一个 block-end adapter，adapter_bottleneck_dim=16，loss_space=1024
+
+Experiment J:
+不插 transformer adapter，只训练 mask decoder 的输出头
 ```
 
 Experiment D / E / F 是三卡并行的 adapter 位置和 loss 空间消融，目标是降低 adapter 存在感，并判断 1024 padded loss 是否能让训练目标更接近最终 eval。
+
+Experiment H / J 继续围绕“降低对原始 SAM1 decoder 的破坏”做消融。H 进一步降低 adapter 容量；J 完全不改 TwoWayTransformer，只训练 mask decoder 后面的输出头。
 
 统一配置：
 
@@ -264,7 +269,8 @@ no data augmentation
 Experiment D: adapter_layers = 1, learning_rate = 5e-5
 Experiment E: adapter_layers = 0, learning_rate = 5e-5
 Experiment F: adapter_layers = 1, learning_rate = 5e-5, loss_space = 1024
-Experiment G: adapter_layers = 0, learning_rate = 5e-5
+Experiment H: adapter_layers = 1, adapter_bottleneck_dim = 16, learning_rate = 5e-5, loss_space = 1024
+Experiment J: train_target = output_head, learning_rate = 5e-5, loss_space = 1024
 ```
 
 代码层面需要支持：
@@ -292,6 +298,25 @@ decoder logits: 256x256
 ```text
 256 low-res mask -> 1024 padded mask -> crop padding -> original image size
 ```
+
+输出头位置：
+
+```text
+MaskDecoder
+├── TwoWayTransformer
+├── output_upscaling
+├── output_hypernetworks_mlps
+└── iou_prediction_head
+```
+
+Experiment J 中的输出头主要指：
+
+```text
+output_upscaling
+output_hypernetworks_mlps
+```
+
+这两部分位于 mask decoder 内部、TwoWayTransformer 后面，负责把 transformer 输出的 image feature 和 mask token 转成最终 low-res mask。
 
 ---
 

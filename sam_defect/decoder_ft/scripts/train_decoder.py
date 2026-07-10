@@ -19,7 +19,6 @@ if str(PROJECT_ROOT / "sam1_origin") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "sam1_origin"))
 
 from sam_defect.decoder_ft.models.sam1_decoder_ft import Sam1DecoderFineTuner
-from sam_defect.decoder_ft.modules.adapter.adapter_utils import adapter_parameters
 from sam_defect.decoder_ft.modules.checkpoint import (
     load_training_checkpoint,
     save_adapter_checkpoint,
@@ -56,6 +55,7 @@ def parse_args() -> argparse.Namespace:
         help="Comma-separated transformer block indices, for example 1 or 0,1. Default: all blocks.",
     )
     parser.add_argument("--adapter_bottleneck_dim", type=int, default=64)
+    parser.add_argument("--train_target", choices=("adapter", "output_head"), default="adapter")
     parser.add_argument(
         "--loss_type",
         choices=("bce_dice", "bce_dice_contour", "instance_bce_dice_boundary"),
@@ -189,6 +189,7 @@ def main() -> None:
         adapter_position=args.adapter_position,
         adapter_bottleneck_dim=args.adapter_bottleneck_dim,
         adapter_layers=args.adapter_layers,
+        train_target=args.train_target,
     )
     total, trainable, ratio = model.parameter_summary()
     print(f"Total parameters: {total}")
@@ -246,7 +247,7 @@ def main() -> None:
 
     criterion = build_criterion(args)
     optimizer = torch.optim.AdamW(
-        adapter_parameters(model.sam.mask_decoder),
+        model.fine_tune_parameters(),
         lr=args.learning_rate,
         weight_decay=args.weight_decay,
     )
@@ -327,6 +328,7 @@ def main() -> None:
                     adapter_position=args.adapter_position,
                     adapter_bottleneck_dim=args.adapter_bottleneck_dim,
                     adapter_layers=args.adapter_layers,
+                    train_target=args.train_target,
                 )
 
             save_training_checkpoint(
@@ -340,6 +342,7 @@ def main() -> None:
                 adapter_position=args.adapter_position,
                 adapter_bottleneck_dim=args.adapter_bottleneck_dim,
                 adapter_layers=args.adapter_layers,
+                train_target=args.train_target,
             )
             log_epoch_metrics(writer, train_metrics, val_metrics, optimizer, best_iou, epoch)
 

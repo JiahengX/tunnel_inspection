@@ -73,6 +73,7 @@ def parse_args() -> argparse.Namespace:
         help="Comma-separated transformer block indices used during training.",
     )
     parser.add_argument("--adapter_bottleneck_dim", type=int, default=64)
+    parser.add_argument("--train_target", choices=("adapter", "output_head"), default="adapter")
     parser.add_argument("--output_dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--save_vis", action="store_true")
@@ -140,12 +141,13 @@ def single_sam_mask(
 def load_fine_tuned_predictor(args: argparse.Namespace):
     device = resolve_device(args.device)
     predictor = load_sam_predictor(args.sam_checkpoint, args.model_type, device)
-    attach_adapters(
-        predictor.model.mask_decoder,
-        adapter_position=args.adapter_position,
-        bottleneck_dim=args.adapter_bottleneck_dim,
-        layer_indices=parse_adapter_layers(args.adapter_layers),
-    )
+    if args.train_target == "adapter":
+        attach_adapters(
+            predictor.model.mask_decoder,
+            adapter_position=args.adapter_position,
+            bottleneck_dim=args.adapter_bottleneck_dim,
+            layer_indices=parse_adapter_layers(args.adapter_layers),
+        )
     predictor.model.to(device=device)
     load_adapter_checkpoint(args.adapter_checkpoint, predictor.model.mask_decoder, device)
     predictor.model.eval()

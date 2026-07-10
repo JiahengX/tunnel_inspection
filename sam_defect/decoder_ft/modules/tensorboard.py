@@ -9,8 +9,11 @@ from torch.utils.tensorboard import SummaryWriter
 
 
 def create_tensorboard_writer(output_dir: Path, log_dir: Path | None) -> SummaryWriter:
-    """Create a TensorBoard writer under output_dir when log_dir is not provided."""
-    resolved_log_dir = log_dir or (output_dir / "tensorboard")
+    """Create a TensorBoard writer with one run directory per experiment."""
+    if log_dir is None:
+        resolved_log_dir = output_dir / "tensorboard"
+    else:
+        resolved_log_dir = log_dir / output_dir.name
     writer = SummaryWriter(log_dir=str(resolved_log_dir))
     print(f"TensorBoard log dir: {resolved_log_dir}")
     return writer

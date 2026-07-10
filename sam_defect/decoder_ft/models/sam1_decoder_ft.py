@@ -44,6 +44,7 @@ class Sam1DecoderFineTuner(nn.Module):
         adapter_position: str = "mlp",
         adapter_bottleneck_dim: int = 64,
         adapter_layers: str | None = None,
+        train_target: str = "adapter",
     ) -> None:
         super().__init__()
         sam_model_registry = import_sam_registry()
@@ -51,14 +52,18 @@ class Sam1DecoderFineTuner(nn.Module):
         self.adapter_position = adapter_position
         self.adapter_bottleneck_dim = adapter_bottleneck_dim
         self.adapter_layers = parse_adapter_layers(adapter_layers)
-        attach_adapters(
-            self.sam.mask_decoder,
-            adapter_position=adapter_position,
-            bottleneck_dim=adapter_bottleneck_dim,
-            layer_indices=self.adapter_layers,
-        )
+        self.train_target = train_target
+        if train_target == "adapter":
+            attach_adapters(
+                self.sam.mask_decoder,
+                adapter_position=adapter_position,
+                bottleneck_dim=adapter_bottleneck_dim,
+                layer_indices=self.adapter_layers,
+            )
+        elif train_target != "output_head":
+            raise ValueError(f"Unsupported train_target: {train_target}")
         self.sam.to(device=device)
-        self.freeze_for_adapter_training()
+        self.freeze_for_fine_tuning()
 
     @property
     def device(self) -> torch.device:
@@ -68,16 +73,27 @@ class Sam1DecoderFineTuner(nn.Module):
     def mask_decoder(self) -> nn.Module:
         return self.sam.mask_decoder
 
-    def freeze_for_adapter_training(self) -> None:
-        """Freeze all SAM weights and train only bottleneck adapter parameters."""
+    def freeze_for_fine_tuning(self) -> None:
+        """Freeze SAM weights and train only the selected fine-tuning target."""
         self.sam.image_encoder.eval()
         self.sam.prompt_encoder.eval()
         self.sam.mask_decoder.train()
 
         for param in self.sam.parameters():
             param.requires_grad_(False)
-        for param in adapter_parameters(self.sam.mask_decoder):
+
+        for param in self.fine_tune_parameters():
             param.requires_grad_(True)
+
+    def fine_tune_parameters(self) -> list[nn.Parameter]:
+        """Return parameters selected for fine-tuning."""
+        if self.train_target == "adapter":
+            return adapter_parameters(self.sam.mask_decoder)
+        decoder = self.sam.mask_decoder
+        params: list[nn.Parameter] = []
+        params.extend(decoder.output_upscaling.parameters())
+        params.extend(decoder.output_hypernetworks_mlps.parameters())
+        return params
 
     def parameter_summary(self) -> tuple[int, int, float]:
         """Return total params, trainable params, and trainable ratio."""

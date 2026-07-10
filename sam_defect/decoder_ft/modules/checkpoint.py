@@ -13,6 +13,19 @@ from sam_defect.decoder_ft.modules.adapter.adapter_utils import (
 )
 
 
+def fine_tuned_state_dict(mask_decoder: nn.Module, train_target: str = "adapter") -> dict[str, torch.Tensor]:
+    """Return the fine-tuned subset of mask decoder weights."""
+    if train_target == "adapter":
+        return adapter_state_dict(mask_decoder)
+    if train_target == "output_head":
+        return {
+            name: value
+            for name, value in mask_decoder.state_dict().items()
+            if name.startswith("output_upscaling.") or name.startswith("output_hypernetworks_mlps.")
+        }
+    raise ValueError(f"Unsupported train_target: {train_target}")
+
+
 def save_adapter_checkpoint(
     path: Path,
     mask_decoder: nn.Module,
@@ -22,8 +35,9 @@ def save_adapter_checkpoint(
     adapter_position: str = "mlp",
     adapter_bottleneck_dim: int | None = None,
     adapter_layers: str | None = None,
+    train_target: str = "adapter",
 ) -> None:
-    """Save only bottleneck adapter parameters."""
+    """Save only fine-tuned mask decoder parameters."""
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
@@ -34,7 +48,8 @@ def save_adapter_checkpoint(
             "adapter_position": adapter_position,
             "adapter_bottleneck_dim": adapter_bottleneck_dim,
             "adapter_layers": adapter_layers,
-            "adapter": adapter_state_dict(mask_decoder),
+            "train_target": train_target,
+            "adapter": fine_tuned_state_dict(mask_decoder, train_target),
         },
         path,
     )
@@ -59,8 +74,9 @@ def save_training_checkpoint(
     adapter_position: str = "mlp",
     adapter_bottleneck_dim: int | None = None,
     adapter_layers: str | None = None,
+    train_target: str = "adapter",
 ) -> None:
-    """Save adapter and optimizer state for interruption-safe training."""
+    """Save fine-tuned weights and optimizer state for interruption-safe training."""
     path.parent.mkdir(parents=True, exist_ok=True)
     checkpoint = {
         "epoch": epoch,
@@ -70,7 +86,8 @@ def save_training_checkpoint(
         "adapter_position": adapter_position,
         "adapter_bottleneck_dim": adapter_bottleneck_dim,
         "adapter_layers": adapter_layers,
-        "adapter": adapter_state_dict(mask_decoder),
+        "train_target": train_target,
+        "adapter": fine_tuned_state_dict(mask_decoder, train_target),
         "optimizer": optimizer.state_dict(),
     }
     if scaler is not None:
