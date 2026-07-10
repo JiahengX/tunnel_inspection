@@ -243,7 +243,7 @@ Experiment H:
 只在 Block 1 结束后插入一个 block-end adapter，adapter_bottleneck_dim=16，loss_space=1024
 
 Experiment J:
-不插 transformer adapter，只训练 mask decoder 的输出头
+不插 transformer adapter，只训练 mask decoder 的输出头，loss_space=1024
 ```
 
 Experiment D / E / F 是三卡并行的 adapter 位置和 loss 空间消融，目标是降低 adapter 存在感，并判断 1024 padded loss 是否能让训练目标更接近最终 eval。
