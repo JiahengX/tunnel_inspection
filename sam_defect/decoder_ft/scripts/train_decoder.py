@@ -64,6 +64,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--contour_loss_weight", type=float, default=0.2)
     parser.add_argument("--boundary_loss_weight", type=float, default=0.05)
     parser.add_argument("--bce_pos_weight", type=float, default=2.0)
+    parser.add_argument("--bce_reduction", choices=("full", "roi_balanced"), default="full")
+    parser.add_argument("--roi_bce_padding", type=int, default=16)
+    parser.add_argument("--cldice_weight", type=float, default=0.0)
+    parser.add_argument("--cldice_iterations", type=int, default=10)
     parser.add_argument("--loss_space", type=int, choices=(256, 1024), default=256)
     parser.add_argument("--use_subgroup_loss_weight", action="store_true")
     parser.add_argument(
@@ -174,6 +178,10 @@ def build_criterion(args: argparse.Namespace) -> torch.nn.Module:
             pos_weight=args.bce_pos_weight,
             boundary_weight=args.boundary_loss_weight,
             subgroup_weights=subgroup_weights,
+            bce_reduction=args.bce_reduction,
+            roi_padding=args.roi_bce_padding,
+            cldice_weight=args.cldice_weight,
+            cldice_iterations=args.cldice_iterations,
         )
     raise ValueError(f"Unsupported loss type: {loss_type}")
 

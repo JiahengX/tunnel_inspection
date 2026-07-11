@@ -311,7 +311,13 @@ class SamInstanceDataset(Dataset):
             item["point_coords"] = torch.as_tensor(point_coords[None, :, :], dtype=torch.float32)
             item["point_labels"] = torch.as_tensor(point_labels[None, :], dtype=torch.int64)
         else:
-            box = mask_to_jittered_box(mask, self.rng) if self.box_jitter else np.asarray(instance.bbox, dtype=np.float32)
+            if self.box_jitter:
+                box = mask_to_jittered_box(mask, self.rng)
+            else:
+                bbox = self._mask_bbox(mask)
+                if bbox is None:
+                    return self.__getitem__((index + 1) % len(self.samples))
+                box = np.asarray(bbox, dtype=np.float32)
             box = self.transform.apply_boxes(box[None, :], (height, width))
             item["box"] = torch.as_tensor(box, dtype=torch.float32)
 

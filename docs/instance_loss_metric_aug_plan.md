@@ -221,7 +221,7 @@ max_sample_weight = 5.0
 推荐顺序：
 
 ```text
-Experiment A:
+Experiment A: (v2)
 InstanceDice + BCE(pos_weight=2.0) + BoundaryLoss(0.05)
 
 Experiment B:
@@ -236,23 +236,32 @@ Experiment D:
 Experiment E:
 只在 Block 0 结束后插入一个 block-end adapter，lr=5e-5
 
-Experiment F:
+Experiment F:(v7)
 只在 Block 1 结束后插入一个 block-end adapter，loss_space=1024
 
-Experiment H:
+Experiment H:(v8)
 只在 Block 1 结束后插入一个 block-end adapter，adapter_bottleneck_dim=16，loss_space=1024
 
-Experiment J:
+Experiment J: (v9)
 不插 transformer adapter，只训练 mask decoder 的输出头，loss_space=1024
 
-Experiment I:
+Experiment I: (v10)
 在 Experiment H 的结构基础上，只把 bce_pos_weight 调到 1.5
 
 Experiment K:
 在 Experiment H 的结构基础上，只加入 BoundaryLoss，boundary_loss_weight=0.01
 
-Experiment L:
-在 Experiment H 的结构基础上，只启用 data augmentation
+Experiment G:
+在 Experiment H 的结构基础上，启用修正版 data augmentation；增强后 box prompt 从增强后的 mask 重新计算
+
+Experiment M:
+在 Experiment H 的结构基础上，把全图 BCE 改为 ROI Balanced BCE
+
+Experiment N:
+在 Experiment M 的基础上加入 clDice，用于增强细长裂缝的中心线连续性
+
+Experiment L:(v11)
+历史 data augmentation 实验；该实验曾在增强后沿用原始 bbox，结果不再作为后续主基线
 ```
 
 Experiment D / E / F 是三卡并行的 adapter 位置和 loss 空间消融，目标是降低 adapter 存在感，并判断 1024 padded loss 是否能让训练目标更接近最终 eval。
@@ -261,9 +270,9 @@ Experiment H / J 继续围绕“降低对原始 SAM1 decoder 的破坏”做消�
 
 Experiment H 在 48 epoch 时已经接近或超过 Experiment F，并且仍有上升趋势。为了节省实验时间，不继续补满 H 到 70 epoch，先把 H 的结构作为新的轻量基线。
 
-Experiment I / K / L 以 Experiment H 的结构为基线，继续做轻量增益消融。每次只改一个因素，避免无法判断提升来自前景权重、边界约束还是数据增强。
+Experiment I / K / G / M / N 以 Experiment H 的结构为基线，继续做轻量增益消融。每次只改一个因素，避免无法判断提升来自前景权重、边界约束、数据增强、ROI BCE 还是 clDice。
 
-I / K / L 使用 step learning rate：
+I / K / G / M / N 使用 step learning rate：
 
 ```text
 epoch 1-10: learning_rate = 1e-4
@@ -292,7 +301,10 @@ Experiment H: adapter_layers = 1, adapter_bottleneck_dim = 16, learning_rate = 5
 Experiment J: train_target = output_head, learning_rate = 5e-5, loss_space = 1024
 Experiment I: same as H, bce_pos_weight = 1.5, lr_schedule = step
 Experiment K: same as H, boundary_loss_weight = 0.01, lr_schedule = step
-Experiment L: same as H, use_augmentation = true, warmup_aug_epochs = 5, small_crop_prob = 0.6, lr_schedule = step
+Experiment G: same as H, use_augmentation = true, warmup_aug_epochs = 5, small_crop_prob = 0.6, lr_schedule = step
+Experiment M: same as H, bce_reduction = roi_balanced, roi_bce_padding = 16, bce_pos_weight = 1.0, lr_schedule = step
+Experiment N: same as M, cldice_weight = 0.2, cldice_iterations = 10
+Experiment L: historical augmentation run; not used as the clean augmentation baseline
 ```
 
 代码层面需要支持：
@@ -304,6 +316,10 @@ Experiment L: same as H, use_augmentation = true, warmup_aug_epochs = 5, small_c
 --bce_pos_weight
 --boundary_loss_weight
 --use_augmentation
+--bce_reduction roi_balanced
+--roi_bce_padding
+--cldice_weight
+--cldice_iterations
 --lr_schedule step
 --lr_decay_epoch
 --lr_after_decay

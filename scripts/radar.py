@@ -32,11 +32,11 @@ RADAR_COLORS = (
     "#bcbd22",
     "#17becf",
     "#000000",
-    "#377eb8",
-    "#4daf4a",
-    "#984ea3",
-    "#ff7f00",
-    "#ffff33",
+    "#8b0000",
+    "#ff00ff",
+    "#006400",
+    "#ff1493",
+    "#b8860b",
     "#a65628",
     "#f781bf",
     "#999999",
@@ -52,6 +52,7 @@ RADAR_COLORS = (
     "#d95f02",
     "#7570b3",
 )
+RADAR_LINESTYLES = ("-", "--", "-.", ":")
 
 
 def parse_args() -> argparse.Namespace:
@@ -97,7 +98,8 @@ def plot_radar(series_by_name: dict[str, pd.Series], metric: str, output_path: P
         plot_values = values.fillna(0.0).clip(0.0, 1.0).tolist()
         plot_values += plot_values[:1]
         color = RADAR_COLORS[idx % len(RADAR_COLORS)]
-        ax.plot(angles, plot_values, linewidth=2, label=name, color=color)
+        linestyle = RADAR_LINESTYLES[(idx // len(RADAR_COLORS)) % len(RADAR_LINESTYLES)]
+        ax.plot(angles, plot_values, linewidth=2, label=name, color=color, linestyle=linestyle)
         ax.fill(angles, plot_values, alpha=0.08, color=color)
 
     ax.set_xticks(angles[:-1])
