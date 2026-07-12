@@ -30,7 +30,11 @@ from sam_defect.encoder_ft.modules.freezing import (
     print_trainable_parameter_names,
 )
 from sam_defect.decoder_ft.modules.datasets import SamInstanceDataset, collate_samples
-from sam_defect.decoder_ft.modules.losses import BCEWithDiceContourLoss, BCEWithDiceLoss
+from sam_defect.decoder_ft.modules.losses import (
+    BCEWithDiceContourLoss,
+    BCEWithDiceLoss,
+    InstanceBCEDiceBoundaryLoss,
+)
 from sam_defect.decoder_ft.modules.tensorboard import (
     create_tensorboard_writer,
     log_epoch_metrics,
@@ -51,10 +55,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--train_neck", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument(
         "--loss_type",
-        choices=("bce_dice", "bce_dice_contour"),
+        choices=("bce_dice", "bce_dice_contour", "instance_bce_dice"),
         default="bce_dice",
     )
     parser.add_argument("--contour_loss_weight", type=float, default=0.2)
+    parser.add_argument("--bce_pos_weight", type=float, default=1.0)
+    parser.add_argument("--loss_space", type=int, choices=(256, 1024), default=256)
     parser.add_argument("--use_weighted_sampler", action="store_true")
     parser.add_argument("--use_augmentation", action="store_true")
     parser.add_argument("--warmup_aug_epochs", type=int, default=5)
@@ -64,6 +70,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch_size", type=int, default=1)
     parser.add_argument("--image_encoder_lr", type=float, default=1e-5)
+    parser.add_argument("--lr_schedule", choices=("none", "step"), default="none")
+    parser.add_argument("--lr_decay_epoch", type=int, default=10)
+    parser.add_argument("--lr_after_decay", type=float, default=5e-6)
     parser.add_argument("--weight_decay", type=float, default=1e-4)
     parser.add_argument("--num_workers", type=int, default=0)
     parser.add_argument("--amp", action="store_true", help="Use CUDA automatic mixed precision.")
@@ -74,6 +83,12 @@ def parse_args() -> argparse.Namespace:
         help="Resume from output_dir/last_checkpoint.pt when it exists.",
     )
     parser.add_argument("--device", default="cuda")
+    parser.add_argument(
+        "--gpu_id",
+        type=int,
+        default=None,
+        help="CUDA GPU ID for this training process, for example 0, 1, or 2.",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--log_dir", type=Path, default=None)
     parser.add_argument(
@@ -122,18 +137,36 @@ def build_weighted_sampler(dataset: SamInstanceDataset, seed: int) -> WeightedRa
     )
 
 
-def build_criterion(loss_type: str, contour_loss_weight: float) -> torch.nn.Module:
+def build_criterion(args: argparse.Namespace) -> torch.nn.Module:
+    loss_type = args.loss_type
     if loss_type == "bce_dice":
         return BCEWithDiceLoss()
     if loss_type == "bce_dice_contour":
-        return BCEWithDiceContourLoss(contour_weight=contour_loss_weight)
+        return BCEWithDiceContourLoss(contour_weight=args.contour_loss_weight)
+    if loss_type == "instance_bce_dice":
+        return InstanceBCEDiceBoundaryLoss(
+            pos_weight=args.bce_pos_weight,
+            boundary_weight=0.0,
+            bce_reduction="full",
+        )
     raise ValueError(f"Unsupported loss type: {loss_type}")
+
+
+def set_epoch_learning_rate(optimizer: torch.optim.Optimizer, args: argparse.Namespace, epoch: int) -> float:
+    if args.lr_schedule == "step" and epoch > args.lr_decay_epoch:
+        lr = args.lr_after_decay
+    else:
+        lr = args.image_encoder_lr
+    for group in optimizer.param_groups:
+        group["lr"] = lr
+    return lr
 
 
 def main() -> None:
     args = parse_args()
     set_seed(args.seed)
-    device = resolve_device(args.device)
+    device = resolve_device(args.device, args.gpu_id)
+    print(f"Training device: {device}")
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     model = Sam1EncoderFineTuner(
@@ -196,7 +229,7 @@ def main() -> None:
         pin_memory=pin_memory,
     )
 
-    criterion = build_criterion(args.loss_type, args.contour_loss_weight)
+    criterion = build_criterion(args)
     optimizer = torch.optim.AdamW(
         build_encoder_ft_param_groups(
             model.sam,
@@ -244,6 +277,7 @@ def main() -> None:
     print("Start training...")
     try:
         for epoch in range(start_epoch, args.epochs + 1):
+            current_lr = set_epoch_learning_rate(optimizer, args, epoch)
             train_metrics = run_epoch(
                 model,
                 train_loader,
@@ -256,6 +290,7 @@ def main() -> None:
                 writer=writer,
                 monitor_interval=args.monitor_interval,
                 track_class_counts=args.use_weighted_sampler,
+                loss_space=args.loss_space,
             )
             sampled_class_counts = train_metrics.pop("class_counts", None)
             with torch.no_grad():
@@ -268,6 +303,7 @@ def main() -> None:
                     epoch,
                     scaler=None,
                     use_amp=use_amp,
+                    loss_space=args.loss_space,
                 )
 
             if val_metrics["iou"] > best_iou:
@@ -280,6 +316,8 @@ def main() -> None:
                     prompt_type=args.prompt_type,
                     train_last_n=args.train_last_n,
                     train_neck=args.train_neck,
+                    loss_type=args.loss_type,
+                    loss_space=args.loss_space,
                 )
 
             save_training_checkpoint(
@@ -292,6 +330,8 @@ def main() -> None:
                 prompt_type=args.prompt_type,
                 train_last_n=args.train_last_n,
                 train_neck=args.train_neck,
+                loss_type=args.loss_type,
+                loss_space=args.loss_space,
             )
             log_epoch_metrics(writer, train_metrics, val_metrics, optimizer, best_iou, epoch)
 
@@ -309,6 +349,7 @@ def main() -> None:
 
             print(
                 f"Epoch {epoch:03d} | "
+                f"lr={current_lr:.2e} | "
                 f"train_loss={train_metrics['loss']:.4f} | "
                 f"val_iou={val_metrics['iou']:.4f} | "
                 f"val_dice={val_metrics['dice']:.4f}"

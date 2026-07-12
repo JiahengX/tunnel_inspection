@@ -39,6 +39,8 @@ def save_encoder_ft_checkpoint(
     prompt_type: str,
     train_last_n: int,
     train_neck: bool,
+    loss_type: str | None = None,
+    loss_space: int | None = None,
 ) -> None:
     """Save fine-tuned trainable parameters."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -50,6 +52,8 @@ def save_encoder_ft_checkpoint(
             "decoder": "original_sam1",
             "train_last_n": train_last_n,
             "train_neck": train_neck,
+            "loss_type": loss_type,
+            "loss_space": loss_space,
             "model": trainable_state_dict(model),
         },
         path,
@@ -74,6 +78,8 @@ def save_training_checkpoint(
     prompt_type: str,
     train_last_n: int,
     train_neck: bool,
+    loss_type: str | None = None,
+    loss_space: int | None = None,
 ) -> None:
     """Save trainable parameters and optimizer state for interruption-safe training."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,6 +90,8 @@ def save_training_checkpoint(
         "decoder": "original_sam1",
         "train_last_n": train_last_n,
         "train_neck": train_neck,
+        "loss_type": loss_type,
+        "loss_space": loss_space,
         "model": trainable_state_dict(model),
         "optimizer": optimizer.state_dict(),
     }

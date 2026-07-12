@@ -248,17 +248,17 @@ Experiment J: (v9)
 Experiment I: (v10)
 在 Experiment H 的结构基础上，只把 bce_pos_weight 调到 1.5
 
-Experiment K:
+Experiment K:(12)
 在 Experiment H 的结构基础上，只加入 BoundaryLoss，boundary_loss_weight=0.01
 
-Experiment G:
+Experiment G:(v13)
 在 Experiment H 的结构基础上，启用修正版 data augmentation；增强后 box prompt 从增强后的 mask 重新计算
 
-Experiment M:
+Experiment M:(v14)
 在 Experiment H 的结构基础上，把全图 BCE 改为 ROI Balanced BCE
 
-Experiment N:
-在 Experiment M 的基础上加入 clDice，用于增强细长裂缝的中心线连续性
+Experiment N:(v15)
+在 Experiment M 的基础上加入 clDice，用于增强细长裂缝的中心线连续性，adapter_bottleneck_dim=16
 
 Experiment L:(v11)
 历史 data augmentation 实验；该实验曾在增强后沿用原始 bbox，结果不再作为后续主基线
