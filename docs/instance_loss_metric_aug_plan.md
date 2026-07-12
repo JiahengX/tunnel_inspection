@@ -230,10 +230,10 @@ InstanceDice + BCE(pos_weight=2.0) + BoundaryLoss(0.05) + subgroup loss weight
 Experiment C:
 在 Experiment B 的基础上启用 data augmentation
 
-Experiment D:
+Experiment D:(v5)
 只在 Block 1 结束后插入一个 block-end adapter，lr=5e-5
 
-Experiment E:
+Experiment E:(v6)
 只在 Block 0 结束后插入一个 block-end adapter，lr=5e-5
 
 Experiment F:(v7)
@@ -248,7 +248,7 @@ Experiment J: (v9)
 Experiment I: (v10)
 在 Experiment H 的结构基础上，只把 bce_pos_weight 调到 1.5
 
-Experiment K:(12)
+Experiment K:(v12)
 在 Experiment H 的结构基础上，只加入 BoundaryLoss，boundary_loss_weight=0.01
 
 Experiment G:(v13)
@@ -258,7 +258,7 @@ Experiment M:(v14)
 在 Experiment H 的结构基础上，把全图 BCE 改为 ROI Balanced BCE
 
 Experiment N:(v15)
-在 Experiment M 的基础上加入 clDice，用于增强细长裂缝的中心线连续性，adapter_bottleneck_dim=16
+在 Experiment M 的基础上加入 clDice，用于增强细长裂缝的中心线连续性，adapter_bottleneck_dim=32
 
 Experiment L:(v11)
 历史 data augmentation 实验；该实验曾在增强后沿用原始 bbox，结果不再作为后续主基线
