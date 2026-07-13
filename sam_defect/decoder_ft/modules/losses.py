@@ -174,14 +174,11 @@ class BoundaryLoss(nn.Module):
     regions dominate small/thin defects.
     """
 
-    def __init__(self, band_width: float = 5.0, roi_padding: int = 16, eps: float = 1e-6) -> None:
+    def __init__(self, band_width: float = 5.0, eps: float = 1e-6) -> None:
         super().__init__()
         if band_width <= 0:
             raise ValueError("band_width must be positive.")
-        if roi_padding < 0:
-            raise ValueError("roi_padding must be non-negative.")
         self.band_width = float(band_width)
-        self.roi_padding = int(roi_padding)
         self.eps = eps
 
     def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
@@ -222,8 +219,7 @@ class BoundaryLoss(nn.Module):
             outside = cv2.distanceTransform(1 - mask, cv2.DIST_L2, 3)
             signed_distance = outside - inside
             sdf = np.clip(signed_distance, -self.band_width, self.band_width) / self.band_width
-            roi = self._roi_mask(mask)
-            boundary_band = (np.abs(signed_distance) <= self.band_width) & roi
+            boundary_band = np.abs(signed_distance) <= self.band_width
 
             maps.append(sdf.astype(np.float32))
             inside_weights.append((boundary_band & (mask > 0)).astype(np.float32))
@@ -241,21 +237,6 @@ class BoundaryLoss(nn.Module):
         elif target.ndim != 2:
             raise ValueError(f"BoundaryLoss expects target shape [1, H, W] or [H, W], got {target.shape}.")
         return (target > 0.5).astype(np.uint8)
-
-    def _roi_mask(self, mask: np.ndarray) -> np.ndarray:
-        ys, xs = np.where(mask > 0)
-        if len(xs) == 0:
-            return np.zeros_like(mask, dtype=bool)
-
-        height, width = mask.shape
-        x1 = max(int(xs.min()) - self.roi_padding, 0)
-        x2 = min(int(xs.max()) + self.roi_padding + 1, width)
-        y1 = max(int(ys.min()) - self.roi_padding, 0)
-        y2 = min(int(ys.max()) + self.roi_padding + 1, height)
-
-        roi = np.zeros_like(mask, dtype=bool)
-        roi[y1:y2, x1:x2] = True
-        return roi
 
 
 def load_subgroup_loss_weights(

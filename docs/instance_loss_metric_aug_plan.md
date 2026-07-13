@@ -260,6 +260,18 @@ Experiment M:(v14)
 Experiment N:(v15)
 在 Experiment M 的基础上加入 clDice，用于增强细长裂缝的中心线连续性，adapter_bottleneck_dim=32
 
+Experiment F2:
+在 Experiment F 的基础上，只把 adapter 从 Block 1 结束后改到 Block 0 结束后，其他条件保持与 v7 一致
+
+Experiment H2:
+在 Experiment H 的基础上，只把 adapter 从 Block 1 结束后改到 Block 0 结束后，其他条件保持与 v8 一致
+
+Experiment K2:
+在 Experiment K 的基础上，只把 adapter 从 Block 1 结束后改到 Block 0 结束后，其他条件保持与 v12 一致
+
+Experiment K3:
+在 Experiment K2 的基础上，把 adapter_bottleneck_dim 调到 32，并把 boundary_loss_weight 调到 0.05
+
 Experiment L:(v11)
 历史 data augmentation 实验；该实验曾在增强后沿用原始 bbox，结果不再作为后续主基线
 ```
@@ -271,6 +283,8 @@ Experiment H / J 继续围绕“降低对原始 SAM1 decoder 的破坏”做消�
 Experiment H 在 48 epoch 时已经接近或超过 Experiment F，并且仍有上升趋势。为了节省实验时间，不继续补满 H 到 70 epoch，先把 H 的结构作为新的轻量基线。
 
 Experiment I / K / G / M / N 以 Experiment H 的结构为基线，继续做轻量增益消融。每次只改一个因素，避免无法判断提升来自前景权重、边界约束、数据增强、ROI BCE 还是 clDice。
+
+Experiment F2 / H2 / K2 / K3 重新检查 block-end adapter 插入位置。核心问题是确认 Block 0 和 Block 1 的差异是否会随 adapter 容量、loss_space=1024、BoundaryLoss 权重变化而反转。
 
 I / K / G / M / N 使用 step learning rate：
 
@@ -304,6 +318,10 @@ Experiment K: same as H, boundary_loss_weight = 0.01, lr_schedule = step
 Experiment G: same as H, use_augmentation = true, warmup_aug_epochs = 5, small_crop_prob = 0.6, lr_schedule = step
 Experiment M: same as H, bce_reduction = roi_balanced, roi_bce_padding = 16, bce_pos_weight = 1.0, lr_schedule = step
 Experiment N: same as M, cldice_weight = 0.2, cldice_iterations = 10
+Experiment F2: same as F, adapter_layers = 0
+Experiment H2: same as H, adapter_layers = 0
+Experiment K2: same as K, adapter_layers = 0
+Experiment K3: same as K2, adapter_bottleneck_dim = 32, boundary_loss_weight = 0.05
 Experiment L: historical augmentation run; not used as the clean augmentation baseline
 ```
 
