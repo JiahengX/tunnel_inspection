@@ -260,16 +260,16 @@ Experiment M:(v14)
 Experiment N:(v15)
 在 Experiment M 的基础上加入 clDice，用于增强细长裂缝的中心线连续性，adapter_bottleneck_dim=32
 
-Experiment F2:
+Experiment F2:(v16)
 在 Experiment F 的基础上，只把 adapter 从 Block 1 结束后改到 Block 0 结束后，其他条件保持与 v7 一致
 
-Experiment H2:
+Experiment H2:(v17)
 在 Experiment H 的基础上，只把 adapter 从 Block 1 结束后改到 Block 0 结束后，其他条件保持与 v8 一致
 
-Experiment K2:
+Experiment K2:(v18)
 在 Experiment K 的基础上，只把 adapter 从 Block 1 结束后改到 Block 0 结束后，其他条件保持与 v12 一致
 
-Experiment K3:
+Experiment K3:(v19)
 在 Experiment K2 的基础上，把 adapter_bottleneck_dim 调到 32，并把 boundary_loss_weight 调到 0.05
 
 Experiment L:(v11)
