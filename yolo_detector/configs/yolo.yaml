@@ -1,0 +1,19 @@
+model: yolo_detector/weights/yolo26n.pt
+data: yolo_detector/datasets/data.yaml
+project: yolo_detector/outputs/runs
+name: yolo26_tunnel
+
+train:
+  epochs: 100
+  batch: 16
+  imgsz: 1024
+  device: cuda:0
+  workers: 8
+
+predict:
+  conf: 0.25
+  iou: 0.7
+  imgsz: 1024
+  device: cuda:0
+  box_padding_ratio: 0.05
+  min_box_size: 2

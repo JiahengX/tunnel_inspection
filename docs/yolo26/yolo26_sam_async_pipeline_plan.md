@@ -88,33 +88,86 @@ Outputs
 ## 4. 建议项目结构
 
 ```text
-project/
-├── configs/
-│   └── pipeline.yaml
-├── models/
-│   ├── yolo_detector.py
-│   └── sam_segmenter.py
-├── pipeline/
-│   ├── schemas.py
-│   ├── sync_pipeline.py
-│   ├── async_pipeline.py
-│   └── workers.py
-├── utils/
-│   ├── box_utils.py
-│   ├── image_utils.py
-│   ├── visualization.py
-│   ├── timing.py
-│   └── logger.py
+tunnel_inspection/
+│
+├── yolo_detector/                 # 独立YOLO项目
+│   │
+│   ├── configs/
+│   │   └── yolo.yaml
+│   │
+│   ├── weights/
+│   │   └── yolo26n.pt
+│   │
+│   ├── datasets/
+│   │   ├── images/
+│   │   ├── labels/
+│   │   └── data.yaml
+│   │
+│   ├── yolo/
+│   │   ├── detector.py
+│   │   ├── trainer.py
+│   │   └── evaluator.py
+│   │
+│   ├── scripts/
+│   │   ├── train.py
+│   │   ├── predict.py
+│   │   └── evaluate.py
+│   │
+│   ├── outputs/
+│   │   ├── runs/
+│   │   └── results/
+│   │
+│   └── README.md
+│
+│
+├── yolo_sam_pipeline/              # YOLO + SAM系统
+│   │
+│   ├── configs/
+│   │   └── pipeline.yaml
+│   │
+│   ├── models/
+│   │   ├── yolo_wrapper.py         # 调用训练好的YOLO
+│   │   └── sam_segmenter.py        # SAM封装
+│   │
+│   ├── pipeline/
+│   │   ├── schemas.py
+│   │   ├── sync_pipeline.py
+│   │   ├── async_pipeline.py
+│   │   └── workers.py
+│   │
+│   ├── utils/
+│   │   ├── box_utils.py
+│   │   ├── image_utils.py
+│   │   ├── visualization.py
+│   │   └── timing.py
+│   │
+│   ├── scripts/
+│   │   ├── run_single.py
+│   │   ├── run_folder.py
+│   │   └── benchmark.py
+│   │
+│   ├── outputs/
+│   │
+│   └── README.md
+│
+│
+├── sam_defect/                     # 你现在已有SAM微调代码
+│
+├── sam1_origin/                    # 原始SAM源码
+│
+├── rag/                            # 后续RAG模块
+│
+├── docs/
+│
+├── checkpoints/
+│
+├── data/
+│
 ├── scripts/
-│   ├── run_single.py
-│   ├── run_folder.py
-│   └── benchmark_pipeline.py
-├── tests/
-│   ├── test_box_utils.py
-│   ├── test_yolo_detector.py
-│   ├── test_sam_segmenter.py
-│   └── test_pipeline.py
-└── outputs/
+│
+├── requirements.txt
+│
+└── README.md
 ```
 
 如果现有项目已经有固定目录，不必强制重构，但需要保持以下模块解耦：
