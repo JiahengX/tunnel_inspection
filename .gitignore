@@ -192,3 +192,5 @@ config_api.py
 sam1_origin/
 checkpoints/
 outputs/
+
+yolo_detector/datasets/
