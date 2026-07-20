@@ -1,5 +1,5 @@
 model: yolo_detector/weights/yolo26n.pt
-data: yolo_detector/datasets/data.yaml
+data: yolo_detector/datasets/original/data.yaml
 project: yolo_detector/outputs/runs
 name: yolo26_tunnel
 
@@ -9,6 +9,7 @@ train:
   imgsz: 1024
   device: cuda:0
   workers: 8
+  use_weighted_sampler: false
 
 predict:
   conf: 0.25

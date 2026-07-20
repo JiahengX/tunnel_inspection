@@ -18,16 +18,23 @@ from yolo_detector.yolo.trainer import YOLOTrainer
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train YOLO tunnel defect detector.")
     parser.add_argument("--config", type=Path, default=Path("yolo_detector/configs/yolo.yaml"))
+    parser.add_argument("--data", type=Path, default=None)
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)
     parser.add_argument("--imgsz", type=int, default=None)
     parser.add_argument("--device", default=None)
+    parser.add_argument("--mosaic", type=float, default=None)
+    parser.add_argument("--mixup", type=float, default=None)
+    parser.add_argument("--copy_paste", type=float, default=None)
+    parser.add_argument("--use_weighted_sampler", action="store_true")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
     overrides = {key: value for key, value in vars(args).items() if key != "config" and value is not None}
+    if not args.use_weighted_sampler:
+        overrides.pop("use_weighted_sampler", None)
     YOLOTrainer(args.config).train(**overrides)
 
 

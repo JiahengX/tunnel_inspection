@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from yolo_detector.sampling.weighted_sampler import install_weighted_sampler_patch
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -30,9 +32,13 @@ class YOLOTrainer:
 
     def train(self, **overrides: Any):
         train_cfg = dict(self.config.get("train", {}))
-        project_path = resolve_project_path(self.config.get("project", "yolo_detector/outputs/runs"))
-        data_path = resolve_project_path(self.config["data"])
+        use_weighted_sampler = bool(train_cfg.pop("use_weighted_sampler", False))
         train_cfg.update(overrides)
+        data_path = resolve_project_path(train_cfg.pop("data", self.config["data"]))
+        project_path = resolve_project_path(self.config.get("project", "yolo_detector/outputs/runs"))
+        use_weighted_sampler = bool(train_cfg.pop("use_weighted_sampler", use_weighted_sampler))
+        if use_weighted_sampler:
+            install_weighted_sampler_patch()
         return self.model.train(
             data=str(data_path),
             project=str(project_path),

@@ -25,7 +25,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Create YOLO train/val/test dataset from LabelMe annotations.")
     parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
     parser.add_argument("--split_dir", type=Path, default=Path("data/splits_9"))
-    parser.add_argument("--output_dir", type=Path, default=Path("yolo_detector/datasets"))
+    parser.add_argument("--output_dir", type=Path, default=Path("yolo_detector/datasets/original"))
     parser.add_argument("--copy_images", action="store_true", help="Copy images instead of creating symlinks.")
     return parser.parse_args()
 
