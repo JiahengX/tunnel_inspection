@@ -2,14 +2,16 @@ model: yolo_detector/weights/yolo26n.pt
 data: yolo_detector/datasets/original/data.yaml
 project: yolo_detector/outputs/runs
 name: yolo26_tunnel
+exist_ok: false
 
 train:
   epochs: 100
   batch: 16
-  imgsz: 1024
+  imgsz: 1280
   device: cuda:0
   workers: 8
   use_weighted_sampler: false
+  weighted_sampler_reference_data: yolo_detector/datasets/original
 
 predict:
   conf: 0.25

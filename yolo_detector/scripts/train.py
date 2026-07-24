@@ -27,6 +27,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mixup", type=float, default=None)
     parser.add_argument("--copy_paste", type=float, default=None)
     parser.add_argument("--use_weighted_sampler", action="store_true")
+    parser.add_argument("--weighted_sampler_reference_data", type=Path, default=None)
     return parser.parse_args()
 
 
