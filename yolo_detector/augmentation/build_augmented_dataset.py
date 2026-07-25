@@ -54,12 +54,14 @@ def build_augmented_dataset(
     output_dir: Path,
     crack_target: int = 900,
     spalling_target: int = 700,
-    crop_context: float = 1.2,
-    min_crop_size: int = 128,
+    crop_scale: float = 2.0,
+    min_crop_size: int = 256,
     rotation: float = 10.0,
     scale_min: float = 0.9,
     scale_max: float = 1.1,
-    min_visible_ratio: float = 0.2,
+    min_visible_ratio: float = 0.5,
+    focus_min_visible_ratio: float = 0.9,
+    center_jitter_ratio: float = 0.15,
     mosaic_count: int = 0,
     copy_images: bool = False,
     seed: int = 42,
@@ -73,30 +75,54 @@ def build_augmented_dataset(
 
     instances = collect_instances(input_dir, "train", TARGET_CLASS_IDS)
     targets = {0: crack_target, 1: spalling_target}
-    counts = Counter((instance.box.class_id, instance.bucket) for instance in instances)
-    by_group: dict[tuple[int, str], list] = {}
+    counts = Counter(instance.box.class_id for instance in instances)
+    by_class: dict[int, list] = {}
     for instance in instances:
-        by_group.setdefault((instance.box.class_id, instance.bucket), []).append(instance)
+        by_class.setdefault(instance.box.class_id, []).append(instance)
 
     image_out = output_dir / "images" / "train"
     label_out = output_dir / "labels" / "train"
     generated_crops: list[tuple[np.ndarray, list[Box]]] = []
     index = 0
-    for group, group_instances in by_group.items():
-        class_id, bucket = group
-        for _ in range(max(targets[class_id] - counts[group], 0)):
-            instance = random.choice(group_instances)
-            image = cv2.imread(str(instance.image_path))
-            if image is None:
+    success = 0
+    skipped = 0
+    failed = 0
+    for class_id, class_instances in by_class.items():
+        needed = max(targets[class_id] - counts[class_id], 0)
+        for _ in range(needed):
+            crop_result = None
+            for _attempt in range(20):
+                instance = random.choice(class_instances)
+                image = cv2.imread(str(instance.image_path))
+                if image is None:
+                    skipped += 1
+                    continue
+                crop_result = crop_instance(
+                    image,
+                    instance.boxes,
+                    instance.box,
+                    crop_scale,
+                    min_crop_size,
+                    min_visible_ratio,
+                    focus_min_visible_ratio,
+                    center_jitter_ratio,
+                )
+                if crop_result is not None:
+                    break
+            if crop_result is None:
+                failed += 1
                 continue
-            crop, boxes = crop_instance(image, instance.boxes, instance.box, crop_context, min_crop_size, min_visible_ratio)
+
+            crop, boxes = crop_result
             crop, boxes = augment_crop(crop, boxes, rotation, scale_min, scale_max)
-            if not boxes:
+            if not boxes or boxes[0].class_id != class_id:
+                failed += 1
                 continue
-            name = f"aug_{CLASS_NAMES[class_id].lower().replace(' ', '_')}_{bucket}_{index:06d}"
+            name = f"aug_{CLASS_NAMES[class_id].lower().replace(' ', '_')}_{index:06d}"
             cv2.imwrite(str(image_out / f"{name}.jpg"), crop)
             write_boxes(label_out / f"{name}.txt", boxes, crop.shape[1], crop.shape[0])
             generated_crops.append((crop, boxes))
+            success += 1
             index += 1
 
     for mosaic_idx in range(mosaic_count):
@@ -108,3 +134,5 @@ def build_augmented_dataset(
         write_boxes(label_out / f"{name}.txt", boxes, mosaic.shape[1], mosaic.shape[0])
 
     write_data_yaml(output_dir)
+    print(f"Original minority instances: Crack={counts[0]}, Spalling={counts[1]}")
+    print(f"Augmented crops: success={success}, skipped={skipped}, failed={failed}")

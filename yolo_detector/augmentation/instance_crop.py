@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import random
 
 import cv2
 import numpy as np
@@ -30,11 +31,20 @@ class Instance:
     image_path: Path
     boxes: list[Box]
     box: Box
-    bucket: str
 
 
 def find_images(image_dir: Path) -> list[Path]:
     return sorted(path for path in image_dir.iterdir() if path.suffix.lower() in IMAGE_SUFFIXES)
+
+
+def clip_box(box: Box, width: int, height: int) -> Box | None:
+    x1 = float(np.clip(box.x1, 0, width))
+    y1 = float(np.clip(box.y1, 0, height))
+    x2 = float(np.clip(box.x2, 0, width))
+    y2 = float(np.clip(box.y2, 0, height))
+    if x2 - x1 < 1.0 or y2 - y1 < 1.0:
+        return None
+    return Box(box.class_id, x1, y1, x2, y2)
 
 
 def read_boxes(label_path: Path, width: int, height: int) -> list[Box]:
@@ -45,45 +55,47 @@ def read_boxes(label_path: Path, width: int, height: int) -> list[Box]:
         parts = line.split()
         if len(parts) != 5:
             continue
-        class_id, cx, cy, bw, bh = int(parts[0]), *map(float, parts[1:])
-        boxes.append(
+        try:
+            class_id = int(parts[0])
+            cx, cy, bw, bh = map(float, parts[1:])
+        except ValueError:
+            continue
+        if bw <= 0 or bh <= 0:
+            continue
+        box = clip_box(
             Box(
                 class_id,
                 (cx - bw / 2.0) * width,
                 (cy - bh / 2.0) * height,
                 (cx + bw / 2.0) * width,
                 (cy + bh / 2.0) * height,
-            )
+            ),
+            width,
+            height,
         )
+        if box is not None:
+            boxes.append(box)
     return boxes
 
 
 def write_boxes(label_path: Path, boxes: list[Box], width: int, height: int) -> None:
     lines = []
     for box in boxes:
-        bw = max(box.x2 - box.x1, 0.0)
-        bh = max(box.y2 - box.y1, 0.0)
-        if bw < 1.0 or bh < 1.0:
+        clipped = clip_box(box, width, height)
+        if clipped is None:
             continue
-        cx = (box.x1 + box.x2) / 2.0 / width
-        cy = (box.y1 + box.y2) / 2.0 / height
-        lines.append(f"{box.class_id} {cx:.8f} {cy:.8f} {bw / width:.8f} {bh / height:.8f}")
+        bw = clipped.x2 - clipped.x1
+        bh = clipped.y2 - clipped.y1
+        cx = (clipped.x1 + clipped.x2) / 2.0 / width
+        cy = (clipped.y1 + clipped.y2) / 2.0 / height
+        values = (cx, cy, bw / width, bh / height)
+        if all(0.0 <= value <= 1.0 for value in values):
+            lines.append(f"{clipped.class_id} {cx:.8f} {cy:.8f} {bw / width:.8f} {bh / height:.8f}")
     label_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
 
 
-def assign_size_buckets(items: list[tuple[Path, list[Box], Box]], class_ids: tuple[int, ...]) -> list[Instance]:
-    instances: list[Instance] = []
-    for class_id in class_ids:
-        class_items = sorted([item for item in items if item[2].class_id == class_id], key=lambda item: (item[2].area, item[0].name))
-        count = len(class_items)
-        for rank, item in enumerate(class_items):
-            bucket = "small" if rank < count // 3 else "medium" if rank < (2 * count) // 3 else "large"
-            instances.append(Instance(*item, bucket=bucket))
-    return instances
-
-
 def collect_instances(dataset_dir: Path, split: str, class_ids: tuple[int, ...]) -> list[Instance]:
-    items: list[tuple[Path, list[Box], Box]] = []
+    instances: list[Instance] = []
     for image_path in find_images(dataset_dir / "images" / split):
         image = cv2.imread(str(image_path))
         if image is None:
@@ -92,36 +104,60 @@ def collect_instances(dataset_dir: Path, split: str, class_ids: tuple[int, ...])
         boxes = read_boxes(dataset_dir / "labels" / split / f"{image_path.stem}.txt", width, height)
         for box in boxes:
             if box.class_id in class_ids and box.area > 0:
-                items.append((image_path, boxes, box))
-    return assign_size_buckets(items, class_ids)
+                instances.append(Instance(image_path, boxes, box))
+    return instances
+
+
+def visible_box(box: Box, crop_x1: int, crop_y1: int, crop_x2: int, crop_y2: int) -> tuple[Box | None, float]:
+    ix1, iy1 = max(box.x1, crop_x1), max(box.y1, crop_y1)
+    ix2, iy2 = min(box.x2, crop_x2), min(box.y2, crop_y2)
+    visible = max(ix2 - ix1, 0.0) * max(iy2 - iy1, 0.0)
+    ratio = visible / max(box.area, 1e-6)
+    if visible <= 0 or ix2 - ix1 < 1.0 or iy2 - iy1 < 1.0:
+        return None, ratio
+    return Box(box.class_id, ix1 - crop_x1, iy1 - crop_y1, ix2 - crop_x1, iy2 - crop_y1), ratio
 
 
 def crop_instance(
     image: np.ndarray,
     boxes: list[Box],
     focus: Box,
-    crop_context: float,
+    crop_scale: float,
     min_crop_size: int,
     min_visible_ratio: float,
-) -> tuple[np.ndarray, list[Box]]:
+    focus_min_visible_ratio: float = 0.9,
+    center_jitter_ratio: float = 0.15,
+    max_attempts: int = 20,
+) -> tuple[np.ndarray, list[Box]] | None:
     """Crop around one target and keep all visible boxes inside the crop."""
     height, width = image.shape[:2]
-    crop_w = max(min_crop_size, int((focus.x2 - focus.x1) * (1.0 + crop_context)))
-    crop_h = max(min_crop_size, int((focus.y2 - focus.y1) * (1.0 + crop_context)))
-    cx = (focus.x1 + focus.x2) / 2.0
-    cy = (focus.y1 + focus.y2) / 2.0
-    x1 = int(np.clip(cx - crop_w / 2.0, 0, max(width - crop_w, 0)))
-    y1 = int(np.clip(cy - crop_h / 2.0, 0, max(height - crop_h, 0)))
-    x2 = min(x1 + crop_w, width)
-    y2 = min(y1 + crop_h, height)
+    box_w = focus.x2 - focus.x1
+    box_h = focus.y2 - focus.y1
+    crop_size = int(round(max(min_crop_size, max(box_w, box_h) * crop_scale)))
+    crop_size = min(crop_size, width, height)
+    base_cx = (focus.x1 + focus.x2) / 2.0
+    base_cy = (focus.y1 + focus.y2) / 2.0
+    jitter = crop_size * center_jitter_ratio
 
-    crop = image[y1:y2, x1:x2].copy()
-    crop_boxes: list[Box] = []
-    for box in boxes:
-        ix1, iy1 = max(box.x1, x1), max(box.y1, y1)
-        ix2, iy2 = min(box.x2, x2), min(box.y2, y2)
-        visible = max(ix2 - ix1, 0.0) * max(iy2 - iy1, 0.0)
-        if visible > 0 and visible / max(box.area, 1e-6) >= min_visible_ratio:
-            crop_boxes.append(Box(box.class_id, ix1 - x1, iy1 - y1, ix2 - x1, iy2 - y1))
-    return crop, crop_boxes
+    for _ in range(max_attempts):
+        cx = base_cx + random.uniform(-jitter, jitter)
+        cy = base_cy + random.uniform(-jitter, jitter)
+        x1 = int(np.clip(round(cx - crop_size / 2.0), 0, max(width - crop_size, 0)))
+        y1 = int(np.clip(round(cy - crop_size / 2.0), 0, max(height - crop_size, 0)))
+        x2 = x1 + crop_size
+        y2 = y1 + crop_size
 
+        focus_crop_box, focus_ratio = visible_box(focus, x1, y1, x2, y2)
+        if focus_crop_box is None or focus_ratio < focus_min_visible_ratio:
+            continue
+
+        crop_boxes = [focus_crop_box]
+        for box in boxes:
+            if box is focus:
+                continue
+            crop_box, ratio = visible_box(box, x1, y1, x2, y2)
+            if crop_box is not None and ratio >= min_visible_ratio:
+                crop_boxes.append(crop_box)
+        return image[y1:y2, x1:x2].copy(), crop_boxes
+
+    return None

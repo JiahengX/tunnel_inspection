@@ -111,6 +111,12 @@ def link_or_copy_image(src: Path, dst: Path, copy_images: bool) -> None:
         dst.symlink_to(src.resolve())
 
 
+def ensure_directory(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    path.mkdir(parents=True, exist_ok=True)
+
+
 def write_data_yaml(output_dir: Path) -> None:
     names = "\n".join(f"  {idx}: {name}" for idx, name in enumerate(DEFECT_LABELS))
     content = (
@@ -126,8 +132,10 @@ def write_data_yaml(output_dir: Path) -> None:
 def convert_split(split_name: str, args: argparse.Namespace) -> None:
     image_out = args.output_dir / "images" / split_name
     label_out = args.output_dir / "labels" / split_name
-    image_out.mkdir(parents=True, exist_ok=True)
-    label_out.mkdir(parents=True, exist_ok=True)
+    ensure_directory(args.output_dir / "images")
+    ensure_directory(args.output_dir / "labels")
+    ensure_directory(image_out)
+    ensure_directory(label_out)
 
     for basename in read_split(args.split_dir / f"{split_name}.txt"):
         image_path = find_image(args.data_dir, basename)
