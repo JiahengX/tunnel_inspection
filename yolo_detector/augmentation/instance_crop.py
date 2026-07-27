@@ -118,6 +118,30 @@ def visible_box(box: Box, crop_x1: int, crop_y1: int, crop_x2: int, crop_y2: int
     return Box(box.class_id, ix1 - crop_x1, iy1 - crop_y1, ix2 - crop_x1, iy2 - crop_y1), ratio
 
 
+def is_crop_acceptable(
+    boxes: list[Box],
+    crop_width: int,
+    crop_height: int,
+    max_distractor_area_ratio: float = 0.35,
+    max_water_stain_area_ratio: float = 0.25,
+    max_distractor_to_focus_ratio: float = 8.0,
+    water_stain_class_id: int = 2,
+) -> bool:
+    if not boxes:
+        return False
+    crop_area = max(float(crop_width * crop_height), 1.0)
+    focus_area = max(boxes[0].area, 1.0)
+    for box in boxes[1:]:
+        area_ratio = box.area / crop_area
+        if area_ratio > max_distractor_area_ratio:
+            return False
+        if box.class_id == water_stain_class_id and area_ratio > max_water_stain_area_ratio:
+            return False
+        if box.area / focus_area > max_distractor_to_focus_ratio:
+            return False
+    return True
+
+
 def crop_instance(
     image: np.ndarray,
     boxes: list[Box],
@@ -127,6 +151,9 @@ def crop_instance(
     min_visible_ratio: float,
     focus_min_visible_ratio: float = 0.9,
     center_jitter_ratio: float = 0.15,
+    max_distractor_area_ratio: float = 0.35,
+    max_water_stain_area_ratio: float = 0.25,
+    max_distractor_to_focus_ratio: float = 8.0,
     max_attempts: int = 20,
 ) -> tuple[np.ndarray, list[Box]] | None:
     """Crop around one target and keep all visible boxes inside the crop."""
@@ -158,6 +185,15 @@ def crop_instance(
             crop_box, ratio = visible_box(box, x1, y1, x2, y2)
             if crop_box is not None and ratio >= min_visible_ratio:
                 crop_boxes.append(crop_box)
+        if not is_crop_acceptable(
+            crop_boxes,
+            crop_size,
+            crop_size,
+            max_distractor_area_ratio,
+            max_water_stain_area_ratio,
+            max_distractor_to_focus_ratio,
+        ):
+            continue
         return image[y1:y2, x1:x2].copy(), crop_boxes
 
     return None

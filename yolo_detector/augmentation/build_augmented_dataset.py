@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from yolo_detector.augmentation.crop_augmentation import augment_crop
-from yolo_detector.augmentation.instance_crop import Box, collect_instances, crop_instance, find_images, write_boxes
+from yolo_detector.augmentation.instance_crop import Box, collect_instances, crop_instance, find_images, is_crop_acceptable, write_boxes
 from yolo_detector.augmentation.minority_mosaic import make_mosaic
 
 
@@ -62,6 +62,16 @@ def build_augmented_dataset(
     min_visible_ratio: float = 0.5,
     focus_min_visible_ratio: float = 0.9,
     center_jitter_ratio: float = 0.15,
+    max_distractor_area_ratio: float = 0.35,
+    max_water_stain_area_ratio: float = 0.25,
+    max_distractor_to_focus_ratio: float = 8.0,
+    contrast_aug_prob: float = 0.5,
+    clahe_prob: float = 0.3,
+    gamma_min: float = 0.8,
+    gamma_max: float = 1.2,
+    contrast_alpha_min: float = 0.9,
+    contrast_alpha_max: float = 1.35,
+    brightness_beta: float = 12.0,
     mosaic_count: int = 0,
     copy_images: bool = False,
     seed: int = 42,
@@ -106,6 +116,9 @@ def build_augmented_dataset(
                     min_visible_ratio,
                     focus_min_visible_ratio,
                     center_jitter_ratio,
+                    max_distractor_area_ratio,
+                    max_water_stain_area_ratio,
+                    max_distractor_to_focus_ratio,
                 )
                 if crop_result is not None:
                     break
@@ -114,8 +127,31 @@ def build_augmented_dataset(
                 continue
 
             crop, boxes = crop_result
-            crop, boxes = augment_crop(crop, boxes, rotation, scale_min, scale_max)
+            crop, boxes = augment_crop(
+                crop,
+                boxes,
+                rotation,
+                scale_min,
+                scale_max,
+                contrast_aug_prob,
+                clahe_prob,
+                gamma_min,
+                gamma_max,
+                contrast_alpha_min,
+                contrast_alpha_max,
+                brightness_beta,
+            )
             if not boxes or boxes[0].class_id != class_id:
+                failed += 1
+                continue
+            if not is_crop_acceptable(
+                boxes,
+                crop.shape[1],
+                crop.shape[0],
+                max_distractor_area_ratio,
+                max_water_stain_area_ratio,
+                max_distractor_to_focus_ratio,
+            ):
                 failed += 1
                 continue
             name = f"aug_{CLASS_NAMES[class_id].lower().replace(' ', '_')}_{index:06d}"
