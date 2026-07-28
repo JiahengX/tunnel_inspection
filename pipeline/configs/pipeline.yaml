@@ -1,0 +1,26 @@
+yolo:
+  weights: yolo_detector/weights/yolo26n.pt
+  device: cuda:0
+  image_size: 1280
+  conf_threshold: 0.10
+  iou_threshold: 0.70
+
+sam:
+  model_type: vit_b
+  checkpoint: checkpoints/sam_vit_b_01ec64.pth
+  device: cuda:0
+  multimask_output: false
+
+box_postprocess:
+  padding_ratio: 0.05
+  min_padding_pixels: 4
+  min_box_size: 2
+
+pipeline:
+  save_masks: true
+  save_visualizations: true
+  save_json: true
+
+runtime:
+  log_level: INFO
+

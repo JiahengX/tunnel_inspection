@@ -120,7 +120,7 @@ tunnel_inspection/
 │   └── README.md
 │
 │
-├── yolo_sam_pipeline/              # YOLO + SAM系统
+├── pipeline/              # YOLO + SAM系统
 │   │
 │   ├── configs/
 │   │   └── pipeline.yaml

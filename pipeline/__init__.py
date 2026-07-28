@@ -1,0 +1,2 @@
+"""YOLO + SAM inference pipeline."""
+
