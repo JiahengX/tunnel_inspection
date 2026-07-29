@@ -15,7 +15,7 @@ python pipeline/scripts/run_single.py --input path/to/image.jpg --output_dir pip
 文件夹推理：
 
 ```bash
-python pipeline/scripts/run_folder.py --input_dir path/to/images --output_dir pipeline/outputs/sync
+python pipeline/scripts/run_folder.py --input_dir data/original_data --split_file data/splits_9/val.txt --output_dir pipeline/outputs/sync
 ```
 
 默认配置在 `pipeline/configs/pipeline.yaml`。
