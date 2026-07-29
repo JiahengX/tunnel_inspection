@@ -23,6 +23,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output_dir", type=Path, default=Path("pipeline/outputs/sync"))
     parser.add_argument("--yolo_weights", type=Path, default=None)
     parser.add_argument("--sam_checkpoint", type=Path, default=None)
+    parser.add_argument("--encoder_checkpoint", type=Path, default=None)
+    parser.add_argument("--adapter_checkpoint", type=Path, default=None)
+    parser.add_argument("--adapter_position", choices=("mlp", "block_end"), default=None)
+    parser.add_argument("--adapter_layers", default=None)
+    parser.add_argument("--adapter_bottleneck_dim", type=int, default=None)
+    parser.add_argument("--train_target", choices=("adapter", "output_head"), default=None)
     parser.add_argument("--yolo_device", default=None)
     parser.add_argument("--sam_device", default=None)
     return parser.parse_args()
@@ -38,4 +44,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

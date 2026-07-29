@@ -8,6 +8,12 @@ yolo:
 sam:
   model_type: vit_b
   checkpoint: checkpoints/sam_vit_b_01ec64.pth
+  encoder_checkpoint:
+  adapter_checkpoint:
+  adapter_position:
+  adapter_layers:
+  adapter_bottleneck_dim:
+  train_target:
   device: cuda:0
   multimask_output: false
 
@@ -23,4 +29,3 @@ pipeline:
 
 runtime:
   log_level: INFO
-

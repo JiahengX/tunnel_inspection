@@ -11,6 +11,9 @@ import numpy as np
 import torch
 
 from pipeline.pipeline.schemas import Detection, Segmentation
+from sam_defect.decoder_ft.modules.adapter.adapter_utils import attach_adapters, parse_adapter_layers
+from sam_defect.decoder_ft.modules.checkpoint import load_adapter_checkpoint
+from sam_defect.encoder_ft.modules.checkpoint import load_encoder_ft_checkpoint
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -37,11 +40,32 @@ def _resolve_device(device: str) -> str:
     return device
 
 
+def _load_checkpoint_metadata(path: Path) -> dict:
+    checkpoint = torch.load(path, map_location="cpu")
+    return checkpoint if isinstance(checkpoint, dict) else {}
+
+
+def _parse_adapter_layers(value: str | int | list[int] | tuple[int, ...] | None):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return parse_adapter_layers(value)
+    if isinstance(value, int):
+        return (value,)
+    return tuple(int(layer) for layer in value)
+
+
 class SAMSegmenter:
     def __init__(
         self,
         model_type: str,
         checkpoint_path: str | Path,
+        encoder_checkpoint_path: str | Path | None = None,
+        adapter_checkpoint_path: str | Path | None = None,
+        adapter_position: str | None = None,
+        adapter_layers: str | None = None,
+        adapter_bottleneck_dim: int | None = None,
+        train_target: str | None = None,
         device: str = "cuda:0",
         multimask_output: bool = False,
     ) -> None:
@@ -52,6 +76,36 @@ class SAMSegmenter:
         SamPredictor, sam_model_registry = _import_sam()
         self.device = _resolve_device(device)
         sam = sam_model_registry[model_type](checkpoint=str(checkpoint))
+
+        if encoder_checkpoint_path is not None:
+            encoder_checkpoint = Path(encoder_checkpoint_path)
+            if not encoder_checkpoint.exists():
+                raise FileNotFoundError(f"Encoder checkpoint not found: {encoder_checkpoint}")
+            load_encoder_ft_checkpoint(encoder_checkpoint, sam, "cpu")
+
+        if adapter_checkpoint_path is not None:
+            adapter_checkpoint = Path(adapter_checkpoint_path)
+            if not adapter_checkpoint.exists():
+                raise FileNotFoundError(f"Decoder checkpoint not found: {adapter_checkpoint}")
+
+            metadata = _load_checkpoint_metadata(adapter_checkpoint)
+            resolved_train_target = train_target or metadata.get("train_target", "adapter")
+            if resolved_train_target == "adapter":
+                resolved_layers = adapter_layers
+                if resolved_layers is None:
+                    resolved_layers = metadata.get("adapter_layers")
+                attach_adapters(
+                    sam.mask_decoder,
+                    adapter_position=adapter_position or metadata.get("adapter_position", "mlp"),
+                    bottleneck_dim=adapter_bottleneck_dim
+                    or int(metadata.get("adapter_bottleneck_dim") or 64),
+                    layer_indices=_parse_adapter_layers(resolved_layers),
+                )
+            elif resolved_train_target != "output_head":
+                raise ValueError(f"Unsupported decoder train target: {resolved_train_target}")
+
+            load_adapter_checkpoint(adapter_checkpoint, sam.mask_decoder, "cpu")
+
         sam.to(device=self.device)
         sam.eval()
         self.predictor = SamPredictor(sam)
@@ -88,4 +142,3 @@ class SAMSegmenter:
             )
 
         return segments, {"sam_image_encoder_ms": encoder_ms, "sam_prompt_decoder_ms": decoder_ms}
-

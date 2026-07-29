@@ -36,6 +36,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output_dir", type=Path, default=Path("pipeline/outputs/sync"))
     parser.add_argument("--yolo_weights", type=Path, default=None)
     parser.add_argument("--sam_checkpoint", type=Path, default=None)
+    parser.add_argument("--encoder_checkpoint", type=Path, default=None)
+    parser.add_argument("--adapter_checkpoint", type=Path, default=None)
+    parser.add_argument("--adapter_position", choices=("mlp", "block_end"), default=None)
+    parser.add_argument("--adapter_layers", default=None)
+    parser.add_argument("--adapter_bottleneck_dim", type=int, default=None)
+    parser.add_argument("--train_target", choices=("adapter", "output_head"), default=None)
     parser.add_argument("--yolo_device", default=None)
     parser.add_argument("--sam_device", default=None)
     return parser.parse_args()
@@ -59,6 +65,21 @@ def build_pipeline(args: argparse.Namespace) -> SyncYoloSamPipeline:
     segmenter = SAMSegmenter(
         model_type=sam_cfg.get("model_type", "vit_b"),
         checkpoint_path=resolve_path(args.sam_checkpoint or sam_cfg["checkpoint"]),
+        encoder_checkpoint_path=resolve_path(
+            args.encoder_checkpoint or sam_cfg["encoder_checkpoint"]
+        )
+        if args.encoder_checkpoint or sam_cfg.get("encoder_checkpoint")
+        else None,
+        adapter_checkpoint_path=resolve_path(
+            args.adapter_checkpoint or sam_cfg["adapter_checkpoint"]
+        )
+        if args.adapter_checkpoint or sam_cfg.get("adapter_checkpoint")
+        else None,
+        adapter_position=args.adapter_position or sam_cfg.get("adapter_position"),
+        adapter_layers=args.adapter_layers or sam_cfg.get("adapter_layers"),
+        adapter_bottleneck_dim=args.adapter_bottleneck_dim
+        or sam_cfg.get("adapter_bottleneck_dim"),
+        train_target=args.train_target or sam_cfg.get("train_target"),
         device=args.sam_device or sam_cfg.get("device", "cuda:0"),
         multimask_output=bool(sam_cfg.get("multimask_output", False)),
     )
@@ -85,4 +106,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

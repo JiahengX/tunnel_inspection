@@ -20,3 +20,21 @@ python pipeline/scripts/run_folder.py --input_dir path/to/images --output_dir pi
 
 默认配置在 `pipeline/configs/pipeline.yaml`。
 
+原始 SAM、微调 Encoder 和 Decoder Adapter 使用独立权重路径：
+
+```yaml
+sam:
+  checkpoint: checkpoints/sam_vit_b_01ec64.pth
+  encoder_checkpoint: outputs/checkpoint/encoder_B/best_encoder.pt
+  adapter_checkpoint: outputs/checkpoint/H2/best_adapter.pt
+```
+
+也可以直接从命令行覆盖：
+
+```bash
+python pipeline/scripts/run_single.py --input path/to/image.jpg --output_dir pipeline/outputs/sync --encoder_checkpoint outputs/checkpoint/encoder_B/best_encoder.pt --adapter_checkpoint outputs/checkpoint/H2/best_adapter.pt
+```
+
+Adapter 的位置、层号和维度默认从微调 checkpoint 元数据中读取。旧 checkpoint
+缺少元数据时，可使用 `--adapter_position`、`--adapter_layers`、
+`--adapter_bottleneck_dim` 和 `--train_target` 显式指定。
