@@ -335,12 +335,12 @@ train_decoder.py 只负责：
 
 sam_defect/decoder_ft/scripts/eval_decoder.py
 
-不修改原始 scripts/eval_sam1.py，避免影响已经完成的 SAM1 Baseline 评估流程。
+不修改原始 sam_defect/scripts/eval_sam1.py，避免影响已经完成的 SAM1 Baseline 评估流程。
 
-eval_decoder.py 的评估逻辑必须与原始 SAM1 Baseline 完全一致，尤其要与 ~/tunnel_inspection/scripts/analyze_results.py 中的结果分析逻辑保持一致，保证 Fine-Tuned SAM1 与原始 SAM1 的结果可以直接对比。
+eval_decoder.py 的评估逻辑必须与原始 SAM1 Baseline 完全一致，尤其要与 ~/tunnel_inspection/sam_defect/scripts/analyze_results.py 中的结果分析逻辑保持一致，保证 Fine-Tuned SAM1 与原始 SAM1 的结果可以直接对比。
 
 
-eval_decoder.py 应尽可能复用 scripts/eval_sam1.py 中已有函数。
+eval_decoder.py 应尽可能复用 sam_defect/scripts/eval_sam1.py 中已有函数。
 
 除加载 Fine-Tuned Decoder 外，不要重复实现评估逻辑。
 
@@ -349,7 +349,7 @@ eval_decoder.py 应尽可能复用 scripts/eval_sam1.py 中已有函数。
 3. 替换原始 Mask Decoder
 4. 使用相同的 prompt 生成方式
 5. 使用与原始 SAM1 Baseline 完全相同的 IoU、Dice、Precision、Recall 计算方式
-6. 保持与 scripts/analyze_results.py 兼容的 results.csv、badcases.csv 字段格式
+6. 保持与 sam_defect/scripts/analyze_results.py 兼容的 results.csv、badcases.csv 字段格式
 7. 输出 results.csv、badcases.csv 和可视化结果，字段命名与原始 SAM1 评估结果保持一致
 
 当前阶段默认在 val split 上评估。
@@ -408,7 +408,7 @@ outputs/sam1_val_box_decoder_ft/
 
 原始 SAM1 + Point Prompt 和 原始 SAM1 + Box Prompt 的 Baseline 结果已经完成，不需要在本计划中重复实现。
 
-Fine-Tuned SAM1 的结果必须能够直接使用原始 scripts/analyze_results.py 进行分析和对比。
+Fine-Tuned SAM1 的结果必须能够直接使用原始 sam_defect/scripts/analyze_results.py 进行分析和对比。
 
 统计：
 

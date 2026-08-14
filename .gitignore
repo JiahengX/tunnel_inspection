@@ -188,6 +188,10 @@ data/
 # API 密钥配置文件 - 请勿提交
 rag/config_api.py
 config_api.py
+pipelines/report/configs/report.yaml
+**/configs/local*.yaml
+**/configs/*secret*.yaml
+**/configs/*private*.yaml
 
 sam1_origin/
 checkpoints/

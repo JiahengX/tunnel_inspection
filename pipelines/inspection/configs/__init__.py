@@ -1,0 +1,1 @@
+"""Inspection pipeline configuration package."""

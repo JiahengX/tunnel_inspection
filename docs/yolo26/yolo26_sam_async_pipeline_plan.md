@@ -182,7 +182,7 @@ tunnel_inspection/
 
 ## 5. 数据结构设计
 
-在 `pipeline/schemas.py` 中定义明确的数据结构，避免直接传递结构不清晰的字典。
+在 `pipelines/vision/pipeline/schemas.py` 中定义明确的数据结构，避免直接传递结构不清晰的字典。
 
 ```python
 from dataclasses import dataclass
@@ -392,7 +392,7 @@ multimask_output = True
 
 ## 9. 先实现同步版本
 
-文件：`pipeline/sync_pipeline.py`
+文件：`pipelines/vision/pipeline/sync_pipeline.py`
 
 在异步化之前，必须先完成同步版本：
 
@@ -433,8 +433,8 @@ class SyncYoloSamPipeline:
 文件：
 
 ```text
-pipeline/workers.py
-pipeline/async_pipeline.py
+pipelines/vision/pipeline/workers.py
+pipelines/vision/pipeline/async_pipeline.py
 ```
 
 建议使用：
@@ -675,7 +675,7 @@ result_queue_size: 8
 
 ## 14. 配置文件
 
-文件：`configs/pipeline.yaml`
+文件：`pipelines/vision/configs/pipeline.yaml`
 
 示例：
 
@@ -989,18 +989,18 @@ Image Loader
 ## 21. 命令行接口建议
 
 ```bash
-python scripts/run_single.py \
-  --config configs/pipeline.yaml \
+python pipelines/vision/scripts/run_single.py \
+  --config pipelines/vision/configs/pipeline.yaml \
   --input data/example.jpg
 
-python scripts/run_folder.py \
-  --config configs/pipeline.yaml \
+python pipelines/vision/scripts/run_folder.py \
+  --config pipelines/vision/configs/pipeline.yaml \
   --input-dir data/val/images \
   --output-dir outputs/yolo26_sam \
   --mode async
 
-python scripts/benchmark_pipeline.py \
-  --config configs/pipeline.yaml \
+python pipelines/vision/scripts/benchmark_pipeline.py \
+  --config pipelines/vision/configs/pipeline.yaml \
   --input-dir data/val/images \
   --modes sync async
 ```

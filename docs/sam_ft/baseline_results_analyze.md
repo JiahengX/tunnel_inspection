@@ -69,7 +69,7 @@ SAM1 在 tunnel defect segmentation 上到底哪里失败。
 
 ## 1. 新建文件
 
-scripts/analyze_results.py
+sam_defect/scripts/analyze_results.py
 
 ---
 
@@ -380,13 +380,13 @@ badcases 中各 class 的数量分布。
 原始 SAM1 baseline 分析命令：
 
 ```bash
-python scripts/analyze_results.py --point_csv outputs/original_sam1_eval/sam1_val_point/results.csv --box_csv outputs/original_sam1_eval/sam1_val_box/results.csv --point_badcase_csv outputs/original_sam1_eval/sam1_val_point/badcases.csv --box_badcase_csv outputs/original_sam1_eval/sam1_val_box/badcases.csv --output_dir outputs/analysis/original_sam1
+python sam_defect/scripts/analyze_results.py --point_csv outputs/original_sam1_eval/sam1_val_point/results.csv --box_csv outputs/original_sam1_eval/sam1_val_box/results.csv --point_badcase_csv outputs/original_sam1_eval/sam1_val_point/badcases.csv --box_badcase_csv outputs/original_sam1_eval/sam1_val_box/badcases.csv --output_dir outputs/analysis/original_sam1
 ```
 
 decoder v1 box-only 分析命令：
 
 ```bash
-python scripts/analyze_results.py --point_csv outputs/eval_decoder_v1/point/results.csv --box_csv outputs/eval_decoder_v1/box/results.csv --point_badcase_csv outputs/eval_decoder_v1/point/badcases.csv --box_badcase_csv outputs/eval_decoder_v1/box/badcases.csv --output_dir outputs/analysis/decoder_v1_box
+python sam_defect/scripts/analyze_results.py --point_csv outputs/eval_decoder_v1/point/results.csv --box_csv outputs/eval_decoder_v1/box/results.csv --point_badcase_csv outputs/eval_decoder_v1/point/badcases.csv --box_badcase_csv outputs/eval_decoder_v1/box/badcases.csv --output_dir outputs/analysis/decoder_v1_box
 ```
 
 ---

@@ -20,7 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 if str(PROJECT_ROOT / "sam1_origin") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "sam1_origin"))
 
-from scripts.eval_sam1 import (
+from sam_defect.scripts.eval_sam1 import (
     DefectInstance,
     draw_visualization,
     find_image_path,

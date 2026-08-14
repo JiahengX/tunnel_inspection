@@ -14,7 +14,7 @@ from torch.utils.data import Dataset
 
 from segment_anything.utils.transforms import ResizeLongestSide
 
-from scripts.eval_sam1 import (
+from sam_defect.scripts.eval_sam1 import (
     find_image_path,
     load_instances,
     point_prompt_from_mask,

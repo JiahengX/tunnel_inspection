@@ -540,7 +540,7 @@ Codex 不运行实验。
 
 ## Step 1. 数据准备
 
-python scripts/prepare_dataset.py --data_dir data/original_data --seed 42
+python sam_defect/scripts/prepare_dataset.py --data_dir data/original_data --seed 42
 
 输出：
 
@@ -554,7 +554,7 @@ python scripts/prepare_dataset.py --data_dir data/original_data --seed 42
 
 ## Step 2. 在 val 上跑 SAM1 point baseline
 
-python scripts/eval_sam1.py --split_file data/splits/val.txt --prompt_type point --output_dir outputs/sam1_val_point --save_vis
+python sam_defect/scripts/eval_sam1.py --split_file data/splits/val.txt --prompt_type point --output_dir outputs/sam1_val_point --save_vis
 
 目标：
 
@@ -565,7 +565,7 @@ python scripts/eval_sam1.py --split_file data/splits/val.txt --prompt_type point
 
 ## Step 3. 在 val 上跑 SAM1 box baseline
 
-python scripts/eval_sam1.py --split_file data/splits/val.txt --prompt_type box --output_dir outputs/sam1_val_box --save_vis
+python sam_defect/scripts/eval_sam1.py --split_file data/splits/val.txt --prompt_type box --output_dir outputs/sam1_val_box --save_vis
 
 目标：
 
@@ -598,11 +598,11 @@ test 不参与方法设计。
 
 Point:
 
-python scripts/eval_sam1.py --split_file data/splits/test.txt --prompt_type point --output_dir outputs/sam1_test_point
+python sam_defect/scripts/eval_sam1.py --split_file data/splits/test.txt --prompt_type point --output_dir outputs/sam1_test_point
 
 Box:
 
-python scripts/eval_sam1.py --split_file data/splits/test.txt --prompt_type box --output_dir outputs/sam1_test_box
+python sam_defect/scripts/eval_sam1.py --split_file data/splits/test.txt --prompt_type box --output_dir outputs/sam1_test_box
 
 目标：
 

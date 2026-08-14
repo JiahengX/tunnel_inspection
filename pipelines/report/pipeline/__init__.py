@@ -1,0 +1,1 @@
+"""Report pipeline implementation."""

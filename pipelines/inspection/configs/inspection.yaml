@@ -1,0 +1,6 @@
+vision_config: pipelines/vision/configs/pipeline.yaml
+report_config: pipelines/report/configs/report.yaml
+
+outputs:
+  vision: outputs/vision
+  reports: outputs/reports
