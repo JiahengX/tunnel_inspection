@@ -3,7 +3,7 @@
 同步版本流程：
 
 ```text
-image -> YOLO box -> box postprocess -> SAM box prompt -> masks/results
+image -> YOLO box/NMS -> same-class box merge -> box postprocess -> SAM box prompt -> masks/results
 ```
 
 单图推理：
@@ -19,6 +19,10 @@ python pipelines/vision/scripts/run_folder.py --input_dir data/original_data --s
 ```
 
 默认配置在 `pipelines/vision/configs/pipeline.yaml`。
+
+`box_merge` 只合并同类别的高确定性重复框：小框被大框包含的面积比例达到
+`containment_threshold`，或两个框的 IoU 达到 `iou_threshold`。合并在 padding
+之前完成，合并框取所有成员框的最外侧坐标，随后只向 SAM 提交一次。
 
 原始 SAM、微调 Encoder 和 Decoder Adapter 使用独立权重路径：
 

@@ -52,6 +52,7 @@ def build_pipeline(args: argparse.Namespace) -> VisionPipeline:
     yolo_cfg = cfg["yolo"]
     sam_cfg = cfg["sam"]
     box_cfg = cfg.get("box_postprocess", {})
+    merge_cfg = cfg.get("box_merge", {})
     pipe_cfg = cfg.get("pipeline", {})
 
     detector = YOLOWrapper(
@@ -90,6 +91,9 @@ def build_pipeline(args: argparse.Namespace) -> VisionPipeline:
         padding_ratio=float(box_cfg.get("padding_ratio", 0.05)),
         min_padding_pixels=float(box_cfg.get("min_padding_pixels", 4)),
         min_box_size=float(box_cfg.get("min_box_size", 2)),
+        box_merge_enabled=bool(merge_cfg.get("enabled", True)),
+        box_merge_containment_threshold=float(merge_cfg.get("containment_threshold", 0.95)),
+        box_merge_iou_threshold=float(merge_cfg.get("iou_threshold", 0.85)),
         save_masks=bool(pipe_cfg.get("save_masks", True)),
         save_visualizations=bool(pipe_cfg.get("save_visualizations", True)),
         save_json=bool(pipe_cfg.get("save_json", True)),

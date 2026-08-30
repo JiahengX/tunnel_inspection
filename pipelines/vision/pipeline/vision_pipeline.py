@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Iterable
 
 from pipelines.vision.pipeline.schemas import Detection, SegmentationResult
-from pipelines.vision.utils.box_utils import expand_box, is_valid_box
+from pipelines.vision.utils.box_utils import expand_box, is_valid_box, merge_duplicate_detections
 from pipelines.vision.utils.image_utils import read_rgb
 from pipelines.vision.utils.visualization import sanitize_name, save_result_outputs
 
@@ -23,6 +23,9 @@ class VisionPipeline:
         padding_ratio: float = 0.05,
         min_padding_pixels: float = 4.0,
         min_box_size: float = 2.0,
+        box_merge_enabled: bool = True,
+        box_merge_containment_threshold: float = 0.95,
+        box_merge_iou_threshold: float = 0.85,
         save_masks: bool = True,
         save_visualizations: bool = True,
         save_json: bool = True,
@@ -33,6 +36,9 @@ class VisionPipeline:
         self.padding_ratio = padding_ratio
         self.min_padding_pixels = min_padding_pixels
         self.min_box_size = min_box_size
+        self.box_merge_enabled = box_merge_enabled
+        self.box_merge_containment_threshold = box_merge_containment_threshold
+        self.box_merge_iou_threshold = box_merge_iou_threshold
         self.save_masks = save_masks
         self.save_visualizations = save_visualizations
         self.save_json = save_json
@@ -51,6 +57,17 @@ class VisionPipeline:
             start = time.perf_counter()
             detections = self.detector.predict(image_rgb)
             timing["yolo_inference_ms"] = (time.perf_counter() - start) * 1000.0
+            timing["num_yolo_detections"] = float(len(detections))
+
+            start = time.perf_counter()
+            if self.box_merge_enabled:
+                detections = merge_duplicate_detections(
+                    detections,
+                    containment_threshold=self.box_merge_containment_threshold,
+                    iou_threshold=self.box_merge_iou_threshold,
+                )
+            timing["box_merge_ms"] = (time.perf_counter() - start) * 1000.0
+            timing["num_merged_detections"] = float(len(detections))
 
             start = time.perf_counter()
             detections = self._postprocess_boxes(detections, width, height)

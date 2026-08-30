@@ -22,6 +22,11 @@ box_postprocess:
   min_padding_pixels: 4
   min_box_size: 2
 
+box_merge:
+  enabled: true
+  containment_threshold: 0.95
+  iou_threshold: 0.85
+
 pipeline:
   save_masks: true
   save_visualizations: true
