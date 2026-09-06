@@ -15,7 +15,14 @@ import numpy as np
 import torch
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+def find_project_root(script_path: Path) -> Path:
+    for parent in script_path.resolve().parents:
+        if (parent / "sam_defect").is_dir() and (parent / "sam1_origin").is_dir():
+            return parent
+    raise RuntimeError("Unable to locate the project root containing sam_defect and sam1_origin.")
+
+
+PROJECT_ROOT = find_project_root(Path(__file__))
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / "sam1_origin") not in sys.path:

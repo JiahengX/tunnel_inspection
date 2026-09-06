@@ -47,8 +47,8 @@ def parse_args() -> argparse.Namespace:
         "--init_adapter_checkpoint",
         dest="adapter_checkpoint",
         type=Path,
-        required=True,
-        help="Decoder adapter checkpoint used as initialization.",
+        default=None,
+        help="Optional decoder adapter checkpoint used as initialization.",
     )
     parser.add_argument("--model_type", default="vit_b")
     parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
@@ -109,7 +109,9 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def load_decoder_metadata(path: Path, device: str) -> dict:
+def load_decoder_metadata(path: Path | None, device: str) -> dict:
+    if path is None:
+        return {}
     checkpoint = torch.load(path, map_location=device)
     return checkpoint if isinstance(checkpoint, dict) else {}
 
@@ -208,13 +210,17 @@ def main() -> None:
         train_target=train_target,
     )
     load_encoder_ft_checkpoint(args.encoder_checkpoint, model.sam, device)
-    load_adapter_checkpoint(args.adapter_checkpoint, model.sam.mask_decoder, device)
+    if args.adapter_checkpoint is not None:
+        load_adapter_checkpoint(args.adapter_checkpoint, model.sam.mask_decoder, device)
     model.freeze_for_fine_tuning()
 
     total, trainable, ratio = model.parameter_summary()
     print(f"Training device: {device}")
     print(f"Loaded frozen encoder: {args.encoder_checkpoint}")
-    print(f"Loaded adapter init: {args.adapter_checkpoint}")
+    if args.adapter_checkpoint is not None:
+        print(f"Loaded adapter init: {args.adapter_checkpoint}")
+    else:
+        print("Adapter init: new zero-output adapter on the original SAM decoder")
     print(f"Adapter config: target={train_target}, position={adapter_position}, layers={adapter_layers}, dim={adapter_dim}")
     print(f"Total parameters: {total}")
     print(f"Trainable parameters: {trainable}")

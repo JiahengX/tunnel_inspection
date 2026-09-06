@@ -14,14 +14,14 @@ from torch.utils.data import Dataset
 
 from segment_anything.utils.transforms import ResizeLongestSide
 
-from sam_defect.scripts.eval_sam1 import (
+from ...scripts.eval_sam1 import (
     find_image_path,
     load_instances,
     point_prompt_from_mask,
     polygon_to_mask,
     read_split,
 )
-from sam_defect.decoder_ft.modules.prompts import mask_to_jittered_box
+from .prompts import mask_to_jittered_box
 
 
 DEFECT_LABELS = ("Crack", "Spalling", "Water stain")
