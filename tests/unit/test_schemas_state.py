@@ -12,6 +12,8 @@ def test_inspection_state_allows_empty_optional_fields() -> None:
 
     assert state.current_image is None
     assert state.current_defect_id is None
+    assert state.current_analysis_id is None
+    assert state.current_report_id is None
     assert state.vision_results_by_cache_key == {}
     assert state.conversation_context == ConversationContext()
 

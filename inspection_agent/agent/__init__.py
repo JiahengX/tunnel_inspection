@@ -6,5 +6,12 @@ from inspection_agent.agent.state import (
     CurrentImage,
     InspectionState,
 )
+from inspection_agent.agent.vision_cache import VisionResultCacheCoordinator
 
-__all__ = ["ConversationContext", "ConversationMessage", "CurrentImage", "InspectionState"]
+__all__ = [
+    "ConversationContext",
+    "ConversationMessage",
+    "CurrentImage",
+    "InspectionState",
+    "VisionResultCacheCoordinator",
+]
