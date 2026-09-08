@@ -12,6 +12,8 @@ from inspection_agent.schemas.common import (
 from inspection_agent.schemas.report import ReportRequest, ReportResult
 from inspection_agent.schemas.vision import (
     Defect,
+    ImageQualityMetrics,
+    ImageQualityThresholds,
     RelativePosition,
     VisionMetadata,
     VisionRequest,
@@ -25,6 +27,8 @@ __all__ = [
     "AnalysisResult",
     "ArtifactReference",
     "Defect",
+    "ImageQualityMetrics",
+    "ImageQualityThresholds",
     "Location",
     "RelativePosition",
     "ReportRequest",

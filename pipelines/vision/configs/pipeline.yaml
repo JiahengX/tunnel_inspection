@@ -27,6 +27,15 @@ box_merge:
   containment_threshold: 0.95
   iou_threshold: 0.85
 
+image_quality:
+  min_width_px: 640
+  min_height_px: 480
+  min_blur_variance: 0.01
+  dark_pixel_threshold: 0.10
+  bright_pixel_threshold: 0.90
+  max_dark_pixel_ratio: 0.60
+  max_bright_pixel_ratio: 0.60
+
 pipeline:
   save_masks: true
   save_visualizations: true

@@ -65,6 +65,33 @@ class VisionStatistics(BaseModel):
     covered_area_ratio: Ratio = 0.0
 
 
+class ImageQualityMetrics(BaseModel):
+    """Deterministic blur, exposure, and resolution measurements."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    width_px: int = Field(gt=0)
+    height_px: int = Field(gt=0)
+    blur_variance: FiniteNonNegativeFloat
+    mean_brightness: Ratio
+    dark_pixel_ratio: Ratio
+    bright_pixel_ratio: Ratio
+
+
+class ImageQualityThresholds(BaseModel):
+    """Threshold snapshot used to derive deterministic quality warnings."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    min_width_px: int = Field(gt=0)
+    min_height_px: int = Field(gt=0)
+    min_blur_variance: FiniteNonNegativeFloat
+    dark_pixel_threshold: Ratio
+    bright_pixel_threshold: Ratio
+    max_dark_pixel_ratio: Ratio
+    max_bright_pixel_ratio: Ratio
+
+
 class VisionMetadata(BaseModel):
     """Version and provenance needed to decide whether vision output is reusable."""
 
@@ -75,6 +102,9 @@ class VisionMetadata(BaseModel):
     image_shape: tuple[Annotated[int, Field(gt=0)], Annotated[int, Field(gt=0)]]
     generated_at: AwareDatetime
     area_measurement: Literal["mask_pixel_count"] = "mask_pixel_count"
+    image_quality: ImageQualityMetrics
+    image_quality_thresholds: ImageQualityThresholds
+    timing_ms: dict[str, FiniteNonNegativeFloat] = Field(default_factory=dict)
 
 
 class VisionResult(BaseModel):

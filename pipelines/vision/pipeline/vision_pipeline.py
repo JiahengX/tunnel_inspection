@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Iterable
 
 from pipelines.vision.pipeline.schemas import Detection, SegmentationResult
+from pipelines.vision.utils.artifact_names import sanitize_name
 from pipelines.vision.utils.box_utils import expand_box, is_valid_box, merge_duplicate_detections
 from pipelines.vision.utils.image_utils import read_rgb
-from pipelines.vision.utils.visualization import sanitize_name, save_result_outputs
+from pipelines.vision.utils.visualization import save_result_outputs
 
 
 class VisionPipeline:

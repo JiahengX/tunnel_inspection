@@ -5,6 +5,8 @@ import pytest
 from inspection_agent.schemas.common import ArtifactReference
 from inspection_agent.schemas.vision import (
     Defect,
+    ImageQualityMetrics,
+    ImageQualityThresholds,
     RelativePosition,
     VisionMetadata,
     VisionResult,
@@ -56,5 +58,22 @@ def vision_result() -> VisionResult:
             pipeline_fingerprint="yolo-a+sam-b+config-c",
             image_shape=(100, 200),
             generated_at=datetime.now(timezone.utc),
+            image_quality=ImageQualityMetrics(
+                width_px=200,
+                height_px=100,
+                blur_variance=120.0,
+                mean_brightness=0.5,
+                dark_pixel_ratio=0.1,
+                bright_pixel_ratio=0.1,
+            ),
+            image_quality_thresholds=ImageQualityThresholds(
+                min_width_px=640,
+                min_height_px=480,
+                min_blur_variance=0.01,
+                dark_pixel_threshold=0.1,
+                bright_pixel_threshold=0.9,
+                max_dark_pixel_ratio=0.6,
+                max_bright_pixel_ratio=0.6,
+            ),
         ),
     )

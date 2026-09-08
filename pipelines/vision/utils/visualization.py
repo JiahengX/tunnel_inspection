@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 from pipelines.vision.pipeline.schemas import SegmentationResult
+from pipelines.vision.utils.artifact_names import sanitize_name
 
 
 COLORS = (
@@ -19,11 +19,6 @@ COLORS = (
     (255, 180, 0),
     (180, 80, 255),
 )
-
-
-def sanitize_name(value: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", value).strip("_")
-
 
 def save_result_outputs(
     result: SegmentationResult,
