@@ -22,13 +22,12 @@ tensorboard>=2.10.0
 PyYAML>=6.0
 ultralytics>=8.0.0
 
-# LLM 调用
-openai>=1.0.0
+# Agent / MCP / LLM（固定版本见独立文件）
+-r requirements-agent.txt
 
 # 类型提示（Python <3.8 需要）
 typing-extensions>=4.0.0
 
-# 开发依赖（可选）
-# pytest>=7.0.0
+# 开发依赖（安装 requirements-dev.txt）
 # black>=22.0.0
 # flake8>=5.0.0

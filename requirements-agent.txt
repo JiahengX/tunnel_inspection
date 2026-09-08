@@ -1,0 +1,5 @@
+# Phase 0 Agent/MCP runtime dependencies. Keep exact pins until deliberately upgraded.
+pydantic==2.13.5
+mcp==2.2.0
+openai==3.8.0
+PyYAML==6.0.3
