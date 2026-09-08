@@ -30,6 +30,7 @@
 - 已经存在可复用的 `VisionResult` 时，不重复运行 Vision Tool。
 - 简单问题如果 `InspectionState` 已经包含答案，Agent 直接回答，不强制调用 Tool。
 - 所有 Tool 都要有明确的输入 / 输出 schema。
+- Phase 1 优先使用最小 Pydantic model；不引入复杂继承体系、repository pattern 或与当前需求无关的通用抽象。
 - 每个阶段都先完成代码和测试，再进入下一阶段。
 - 不提前实现后续阶段功能，不做无关重构。
 
@@ -69,6 +70,7 @@ pipelines/inspection/                           # 现有非 Agent 端到端 CLI�
 
 - `pipelines/vision/pipeline/schemas.py` 的 numpy/dataclass 是内部运行时类型，不直接作为 MCP schema。
 - Agent 领域 schema 必须是 JSON 可序列化类型；bbox 使用四元素数值数组，mask 使用 artifact reference，不通过 MCP 返回 numpy 数组。
+- Agent 领域 schema 采用小而直接的 Pydantic model 组合；仅提取确有重复验证需求的公共值对象，不建立多层基类或 repository 层。
 - MCP Server 尽量无会话状态；模型实例可以常驻，`InspectionState` 和 cache 由 Agent Runtime 持有。
 - 本阶段默认单进程内存会话，不承诺进程重启恢复；跨进程持久化和跨时段 History 均不在范围内。
 - Tool 失败不写入成功缓存；错误使用统一 envelope，并保留 `code / message / retryable / details`。
@@ -142,7 +144,7 @@ outputs/
 ## 需要完成
 
 - 明确项目支持的 Python 版本；
-- 选择并固定 schema 库及版本（建议 Pydantic v2）；
+- 固定 Pydantic v2 的具体版本，作为 Agent/MCP contract 的唯一 schema 库；
 - 选择并固定 MCP Python SDK 及传输方式；本地第一版优先 stdio；
 - 把 `pytest` 和必要测试依赖加入开发依赖；
 - 对当前配置的 LLM endpoint 做最小能力验证：工具调用、结构化 JSON 输出、多工具连续调用；
@@ -165,7 +167,7 @@ outputs/
 
 ### 1. `InspectionState`
 
-使用与 Phase 0 一致的 schema 库定义结构化状态。状态至少包含：
+使用 Pydantic v2 定义最小、直接的结构化状态。优先使用字段组合，不设计复杂继承体系、repository pattern、通用实体框架或为未来 History Tool 预留的抽象层。状态至少包含：
 
 ```text
 session_id
@@ -200,6 +202,8 @@ conversation_context
 
 其中 `pipeline_fingerprint` 至少覆盖 YOLO/SAM 权重标识、会改变输出的视觉配置和 schema version。`image_id` 不能只使用文件名 stem，需保证会话内唯一。切换当前图片只改变 current pointer，不删除该会话中其他图片的结果。
 
+`defect_id` 只要求在单个 `VisionResult` 内唯一，并在该结果所属的当前会话中保持稳定，用于多轮指代、Analysis 和 Report 引用。它不是现实病害的永久 ID，也不用于判断不同日期或不同图片中的两个缺陷是否为同一病害；跨时段身份匹配留给未来 History Tool。
+
 ### 2. `VisionResult`
 
 至少包含：
@@ -216,7 +220,7 @@ defects[]
     mask_reference
     sam_predicted_iou
     area_px
-    length_px（仅在算法定义明确且可稳定计算时）
+    length_px（第一版固定为 null）
     relative_position
 
 statistics
@@ -226,7 +230,9 @@ warnings
 
 `metadata` 至少包含 `schema_version / pipeline_fingerprint / image_shape / generated_at`。MCP contract 不携带原始 mask 数组，`mask_reference` 必须能在约定 artifact root 下安全解析。
 
-在缺少标尺或相机标定时，禁止输出平方米、厘米等物理量；`area_px / length_px` 也必须标明测量定义。`relative_position` 是图像坐标或归一化区域，不等同于隧道里程位置。
+第一版只稳定实现 `area_px / area_ratio / bbox_xyxy_px / relative_position`。`length_px` 保留在 contract 中但固定为 `null`，不在第一版加入近似长度算法；待 Crack length 等指标有明确的 skeleton/centerline 算法、边界定义和回归测试后再启用。
+
+在缺少标尺或相机标定时，禁止输出平方米、厘米等物理量；`area_px` 必须标明测量定义。`relative_position` 是图像坐标或归一化区域，不等同于隧道里程位置。
 
 ### 3. `AnalysisResult`
 
@@ -287,6 +293,7 @@ ReportRequest
 - 所有 schema 带版本；
 - Request 使用最小必要数据，不接收整个 `InspectionState`；
 - State 内部可以保存规范化绝对路径，但传给 MCP 的只能是经 Runtime 登记、可在 artifact root 内解析的引用。
+- contract 以满足三个 Tool 和当前会话状态为限，不为未来 History、持久化存储或多 Agent 预先建立 repository/service 基类。
 
 ## 测试
 
@@ -350,7 +357,7 @@ image
 - 不做遮挡判断。
 - 不让 VLM 判断图像质量。
 - 图像读取失败、格式不支持等硬错误与“可能模糊/曝光异常”等 warning 分开处理。
-- 面积第一版只计算 mask 像素面积和占图比例；长度只有在针对相应病害明确算法与测试后才输出，否则为 `null`。
+- 面积第一版只计算 mask 像素面积和占图比例；`length_px` 第一版无条件保持 `null`，Vision Tool 不尝试用 bbox 长边、轮廓周长等值代替病害长度。
 - adapter 必须把现有 `SegmentationResult.error` 转换为失败 envelope，失败结果不得伪装成成功的空检测。
 - mask、JSON、可视化等路径统一转换为受控 artifact reference，禁止客户端指定任意输出路径。
 
@@ -372,6 +379,7 @@ Tool adapter 层 mock `VisionPipeline`；现有 Pipeline 回归层再 mock YOLO 
 - 模型异常时返回统一错误；
 - Pipeline 返回 `error` 时不会缓存为成功结果；
 - 无标定信息时不会输出物理尺寸；
+- 所有病害的 `length_px` 均为 `null`，且不会由 bbox 或轮廓指标隐式填充；
 - Tool Result 可完整 JSON round-trip。
 
 ### Box Merge 回归测试
@@ -458,6 +466,8 @@ state.set_vision_result(...)
 
 Analysis 和 Report 也必须记录其来源版本。切换图片或视觉结果版本后，旧 Analysis / Report 可以保留用于审计，但不得作为当前图片结果继续回答；重新分析后，基于旧 Analysis 的 Report 标记为 stale。
 
+`current_defect_id` 始终只能指向当前 `VisionResult` 中存在的 `defect_id`。切换当前图片或 pipeline fingerprint 时必须清空该指针，之后只有在用户重新明确目标后才能设置；不得尝试用类别、bbox 或相似度把它自动映射成另一图片或另一时段的病害。
+
 ## 测试
 
 必须测试：
@@ -471,7 +481,9 @@ Analysis 和 Report 也必须记录其来源版本。切换图片或视觉结果
 7. 同一图片但 pipeline fingerprint 不同会重新调用；
 8. 失败结果不进入成功缓存；
 9. 切换回之前图片时能恢复该图片结果；
-10. 新视觉/分析结果会正确使下游派生结果失效。
+10. 新视觉/分析结果会正确使下游派生结果失效；
+11. 切换图片或视觉版本会清空 `current_defect_id`，不会自动进行跨图病害匹配；
+12. `defect_id` 只需在所属 VisionResult 内唯一，不要求跨图片或跨时段全局唯一。
 
 使用 mock / spy 验证 Vision Tool 调用次数。
 
@@ -784,7 +796,7 @@ LLM 负责提出下一步意图，Runtime 负责执行和守卫：
 - 成功后更新 State，失败时保持上一份有效状态；
 - 设置单轮最大 Tool 调用次数和总超时，检测重复调用，禁止无限循环；
 - 对只依赖结构化计数/尺寸的简单问题，从 State 构造事实后再生成回答；LLM 不自行重算指标；
-- 对“这个 / 它 / 最大的”等指代，解析到稳定 `defect_id`。无法唯一解析时追问，不任意选择；
+- 对“这个 / 它 / 最大的”等指代，只解析到当前 `VisionResult` 中、当前会话可引用的 `defect_id`。无法唯一解析时追问，不任意选择；
 - 报告生成前检查 Vision / Analysis 的来源版本，避免使用 stale 派生结果。
 
 ## Tunnel Inspection Skill
@@ -819,10 +831,11 @@ Skill 中至少写明：
 7. Tool 返回错误 → Agent 能正确处理；
 8. 多轮上下文中的“这个 / 它 / 刚才那个水渍”能够关联 `current_defect_id`；
 9. 指代存在歧义时追问，不误绑 defect；
-10. 重复 Tool Call、超时或非法参数被 Runtime 截止；
-11. Tool 成功后才更新 State，失败不会破坏已有有效结果；
-12. stale Analysis / Report 不会用于当前视觉版本；
-13. 不支持 Tool Calling 或返回伪 Tool JSON 的模型不能绕过协议校验。
+10. 切换图片后不会把旧 `defect_id` 映射或沿用到新 VisionResult；
+11. 重复 Tool Call、超时或非法参数被 Runtime 截止；
+12. Tool 成功后才更新 State，失败不会破坏已有有效结果；
+13. stale Analysis / Report 不会用于当前视觉版本；
+14. 不支持 Tool Calling 或返回伪 Tool JSON 的模型不能绕过协议校验。
 
 检查 Tool call 数量、顺序和参数。
 
