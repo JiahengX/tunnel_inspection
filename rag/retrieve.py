@@ -18,18 +18,32 @@ import faiss
 import torch
 from sentence_transformers import SentenceTransformer, CrossEncoder
 
-from config import (
-    EMBEDDING_MODEL_NAME,
-    EMBEDDING_DEVICE,
-    FAISS_INDEX_PATH,
-    INDEX_DIR,
-    INDEX_EMBEDDINGS_PATH,
-    TOP_K,
-    USE_RERANK,
-    RERANK_MODEL_NAME,
-    USE_MMR,
-    MMR_LAMBDA,
-)
+try:
+    from .config import (
+        EMBEDDING_MODEL_NAME,
+        EMBEDDING_DEVICE,
+        FAISS_INDEX_PATH,
+        INDEX_DIR,
+        INDEX_EMBEDDINGS_PATH,
+        TOP_K,
+        USE_RERANK,
+        RERANK_MODEL_NAME,
+        USE_MMR,
+        MMR_LAMBDA,
+    )
+except ImportError:  # Preserve direct execution of the existing prototype.
+    from config import (
+        EMBEDDING_MODEL_NAME,
+        EMBEDDING_DEVICE,
+        FAISS_INDEX_PATH,
+        INDEX_DIR,
+        INDEX_EMBEDDINGS_PATH,
+        TOP_K,
+        USE_RERANK,
+        RERANK_MODEL_NAME,
+        USE_MMR,
+        MMR_LAMBDA,
+    )
 
 
 @dataclass
