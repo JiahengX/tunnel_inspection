@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -12,6 +13,9 @@ from inspection_agent.agent.model import AgentModel
 from inspection_agent.agent.prompts import SYSTEM_PROMPT, TUNNEL_INSPECTION_SKILL, agent_tool_specs
 from inspection_agent.agent.runtime import AgentRuntime, ToolExecution
 from inspection_agent.schemas.common import ToolError, ToolErrorEnvelope
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class AgentResponse(BaseModel):
@@ -132,6 +136,12 @@ class InspectionAgent:
             messages.append(turn.message_payload())
             limit_reached = False
             for call in turn.tool_calls:
+                LOGGER.info(
+                    "inspection_tool_call_started session_id=%s call_id=%s tool=%s",
+                    self.runtime.state.session_id,
+                    call.call_id,
+                    call.name,
+                )
                 tool_call_count += 1
                 if tool_call_count > self.max_tool_calls:
                     error = ToolError(
@@ -145,6 +155,7 @@ class InspectionAgent:
                         error=error,
                     )
                     records.append(record)
+                    self._log_tool_completion(record)
                     messages.append(_tool_message(call.call_id, error, self.runtime.state_projection()))
                     limit_reached = True
                     continue
@@ -159,6 +170,7 @@ class InspectionAgent:
                         error=error,
                     )
                     records.append(record)
+                    self._log_tool_completion(record)
                     messages.append(_tool_message(call.call_id, error, self.runtime.state_projection()))
                     continue
 
@@ -175,6 +187,7 @@ class InspectionAgent:
                         error=error,
                     )
                     records.append(record)
+                    self._log_tool_completion(record)
                     messages.append(_tool_message(call.call_id, error, self.runtime.state_projection()))
                     continue
                 seen_calls.add(signature)
@@ -186,6 +199,7 @@ class InspectionAgent:
                     user_prompt=prompt,
                 )
                 records.append(execution)
+                self._log_tool_completion(execution)
                 messages.append(
                     {
                         "role": "tool",
@@ -226,6 +240,17 @@ class InspectionAgent:
             ]
         )
         return messages
+
+    def _log_tool_completion(self, execution: ToolExecution) -> None:
+        LOGGER.info(
+            "inspection_tool_call_completed session_id=%s call_id=%s tool=%s success=%s cached=%s error_code=%s",
+            self.runtime.state.session_id,
+            execution.call_id,
+            execution.name,
+            execution.success,
+            execution.cached,
+            None if execution.error is None else execution.error.code,
+        )
 
     def _terminal(
         self,
