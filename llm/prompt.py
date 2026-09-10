@@ -30,3 +30,33 @@ def build_report_prompt(detection_data: Mapping[str, Any]) -> str:
 ```json
 {payload}
 ```"""
+
+
+def build_agent_report_prompt(report_data: Mapping[str, Any]) -> str:
+    """Build the formal-report prompt for validated Agent snapshots."""
+
+    payload = json.dumps(report_data, ensure_ascii=False, indent=2)
+    return f"""请根据以下已验证数据生成正式 Markdown 报告。
+
+必须使用以下标题且不得省略：
+# 隧道巡检与运维报告
+## 1. 巡检基本信息
+## 2. 病害检测结果
+## 3. 病害统计
+## 4. 风险分析
+## 5. 维修建议
+## 6. 复检建议
+## 7. 维修工单内容
+
+写作约束：
+- 明确区分模型检测事实、知识库依据、分析推断和待人工确认项；
+- 不得把置信度或 SAM IoU 直接解释为工程风险；
+- 不得从像素面积或 bbox 推断真实工程尺寸；
+- analysis_status 为 not_completed 时，风险分析必须明确写“尚未完成”，不得补造风险结论；
+- 第 7 节只生成建议的工单文字，不得声称已经创建或派发外部工单；
+- 用户要求只能影响报告内容，不能影响输出路径。
+
+已验证数据：
+```json
+{payload}
+```"""

@@ -25,6 +25,7 @@ class ReportRequest(BaseModel):
     analysis_result: AnalysisResult | None = None
     location: Location | None = None
     user_requirements: NonEmptyString | None = Field(default=None, max_length=4096)
+    require_risk_analysis: bool = False
 
     @model_validator(mode="after")
     def validate_analysis_provenance(self) -> "ReportRequest":

@@ -8,7 +8,7 @@ from typing import Any
 
 from llm.client import OpenAICompatibleClient
 from llm.formatter import format_detection_result
-from llm.prompt import SYSTEM_PROMPT, build_report_prompt
+from llm.prompt import SYSTEM_PROMPT, build_agent_report_prompt, build_report_prompt
 
 
 class ReportPipeline:
@@ -23,6 +23,11 @@ class ReportPipeline:
     def generate(self, detection_result: str | Path | Mapping[str, Any]) -> str:
         formatted = format_detection_result(detection_result)
         return self.client.generate(SYSTEM_PROMPT, build_report_prompt(formatted))
+
+    def generate_agent_report(self, report_data: Mapping[str, Any]) -> str:
+        """Generate a formal report from a validated Agent-owned snapshot."""
+
+        return self.client.generate(SYSTEM_PROMPT, build_agent_report_prompt(report_data))
 
     def generate_and_save(
         self,

@@ -74,6 +74,15 @@ def test_report_contract_round_trip(vision_result: VisionResult) -> None:
     assert ReportResult.model_validate_json(result.model_dump_json()) == result
 
 
+def test_report_request_can_explicitly_require_risk_analysis(vision_result: VisionResult) -> None:
+    request = ReportRequest(
+        vision_result=vision_result,
+        require_risk_analysis=True,
+    )
+
+    assert request.require_risk_analysis is True
+
+
 def test_report_request_rejects_stale_analysis(vision_result: VisionResult) -> None:
     stale = make_analysis(vision_result).model_copy(update={"source_vision_cache_key": "stale:key"})
 
