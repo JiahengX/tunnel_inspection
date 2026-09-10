@@ -259,6 +259,21 @@ class InspectionState(BaseModel):
             return None
         return self.report_results_by_id[self.current_report_id]
 
+    def append_conversation(self, user_content: str, assistant_content: str) -> None:
+        """Append one completed turn while retaining only bounded session context."""
+
+        messages = (
+            *self.conversation_context.recent_messages,
+            ConversationMessage(role="user", content=user_content),
+            ConversationMessage(role="assistant", content=assistant_content),
+        )[-20:]
+        self._commit(
+            conversation_context=ConversationContext(
+                summary=self.conversation_context.summary,
+                recent_messages=messages,
+            )
+        )
+
     def _commit(self, **updates: object) -> None:
         """Validate the complete next state before applying any field update."""
 
