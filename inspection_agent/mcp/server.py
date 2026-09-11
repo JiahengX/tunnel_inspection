@@ -274,6 +274,13 @@ def _vision_pipeline_fingerprint(config_path: Path, config: dict[str, Any]) -> s
     return f"sha256:{digest.hexdigest()}"
 
 
+def load_vision_pipeline_fingerprint(config_path: str | Path) -> str:
+    """Calculate the exact Vision cache identity used by the default server."""
+
+    resolved = Path(config_path).expanduser().resolve(strict=True)
+    return _vision_pipeline_fingerprint(resolved, _load_yaml(resolved))
+
+
 def _load_yaml(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as config_file:
         config = yaml.safe_load(config_file) or {}

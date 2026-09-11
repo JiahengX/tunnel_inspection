@@ -51,6 +51,15 @@ class FakeMCPResponseClient:
         self.arguments = (name, arguments)
         return self.response
 
+    async def list_tools(self):
+        return SimpleNamespace(
+            tools=[
+                SimpleNamespace(name="vision_tool"),
+                SimpleNamespace(name="analysis_tool"),
+                SimpleNamespace(name="report_tool"),
+            ]
+        )
+
 
 def test_mcp_tool_client_wraps_request_and_unwraps_structured_result() -> None:
     client = FakeMCPResponseClient(
@@ -71,3 +80,11 @@ def test_mcp_tool_client_rejects_unstructured_success() -> None:
 
     assert result["ok"] is False
     assert result["error"]["code"] == "MCP_PROTOCOL_ERROR"
+
+
+def test_mcp_tool_client_discovers_exact_application_tools() -> None:
+    client = FakeMCPResponseClient(SimpleNamespace())
+
+    names = asyncio.run(MCPToolClient(client).discover_tools())
+
+    assert set(names) == {"vision_tool", "analysis_tool", "report_tool"}

@@ -8,6 +8,8 @@ from inspection_agent.schemas.common import ToolError, ToolErrorEnvelope
 
 
 class MCPClientSession(Protocol):
+    async def list_tools(self) -> Any: ...
+
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any: ...
 
 
@@ -16,6 +18,18 @@ class MCPToolClient:
 
     def __init__(self, client: MCPClientSession) -> None:
         self._client = client
+
+    async def discover_tools(self) -> tuple[str, ...]:
+        """Verify that the connected server exposes the exact application API."""
+
+        response = await self._client.list_tools()
+        names = tuple(tool.name for tool in response.tools)
+        expected = {"vision_tool", "analysis_tool", "report_tool"}
+        if set(names) != expected or len(names) != len(expected):
+            raise RuntimeError(
+                f"Unexpected MCP tools: {sorted(names)}; expected: {sorted(expected)}"
+            )
+        return names
 
     async def call_tool(self, name: str, request: dict[str, Any]) -> dict[str, Any]:
         try:
