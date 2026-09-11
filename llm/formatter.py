@@ -44,13 +44,10 @@ def format_detection_result(
         defects.append(
             {
                 "type": class_name,
-                "confidence": _optional_float(segment.get("confidence")),
-                "sam_quality": _optional_float(segment.get("sam_predicted_iou")),
                 "bbox_xyxy": _float_list(box),
             }
         )
 
-    defects.sort(key=lambda item: item["confidence"] or 0.0, reverse=True)
     summary = {name: counts.get(name, 0) for name in class_names}
     summary.update({name: count for name, count in counts.items() if name not in summary})
 
@@ -64,10 +61,6 @@ def format_detection_result(
     if result.get("error"):
         formatted["vision_error"] = str(result["error"])
     return formatted
-
-
-def _optional_float(value: Any) -> float | None:
-    return None if value is None else float(value)
 
 
 def _float_list(value: Any) -> list[float] | None:

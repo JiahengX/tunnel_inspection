@@ -70,6 +70,19 @@ class ReportToolAdapter:
 
         missing = [heading for heading in REQUIRED_REPORT_HEADINGS if heading not in markdown]
         if missing:
+            repair_payload = dict(payload)
+            repair_payload["report_generation_feedback"] = {
+                "instruction": "上一次输出缺少必需章节，请重新生成一份从标题到第 7 节都完整的报告。",
+                "missing_headings": missing,
+            }
+            try:
+                markdown = self.pipeline.generate_agent_report(repair_payload).strip()
+            except Exception as exc:
+                return _error("REPORT_GENERATION_FAILED", str(exc), retryable=True)
+            missing = [
+                heading for heading in REQUIRED_REPORT_HEADINGS if heading not in markdown
+            ]
+        if missing:
             return _error(
                 "REPORT_CONTENT_INVALID",
                 f"Generated Markdown is missing required headings: {missing}",
@@ -120,7 +133,13 @@ def _build_report_payload(request: ReportRequest) -> dict[str, Any]:
         "image_hash": vision.image_hash,
         "pipeline_fingerprint": vision.metadata.pipeline_fingerprint,
         "image_shape": vision.metadata.image_shape,
-        "defects": [defect.model_dump(mode="json") for defect in vision.defects],
+        "defects": [
+            defect.model_dump(
+                mode="json",
+                exclude={"confidence", "sam_predicted_iou"},
+            )
+            for defect in vision.defects
+        ],
         "statistics": vision.statistics.model_dump(mode="json"),
         "quality_warnings": list(vision.warnings),
     }

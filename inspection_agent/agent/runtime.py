@@ -149,7 +149,6 @@ class AgentRuntime:
                 "defect_id": defect.defect_id,
                 "class_name": defect.class_name,
                 "bbox_xyxy_px": defect.bbox_xyxy_px,
-                "confidence": defect.confidence,
                 "area_px": defect.area_px,
                 "area_ratio": defect.area_ratio,
                 "length_px": defect.length_px,

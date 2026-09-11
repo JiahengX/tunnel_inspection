@@ -422,6 +422,8 @@ def test_stale_analysis_and_report_are_not_projected_after_image_switch(tmp_path
     asyncio.run(agent.run("检测二", image_path=str(second_image)))
 
     projection = runtime.state_projection()
+    if projection["vision"] is not None:
+        assert "confidence" not in projection["vision"]["defects"][0]
     assert projection["analysis"] is None
     assert projection["report"] is None
     assert runtime.state.current_analysis_id is None

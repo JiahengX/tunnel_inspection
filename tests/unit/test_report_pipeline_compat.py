@@ -34,6 +34,28 @@ def test_legacy_detection_json_entry_remains_compatible(tmp_path) -> None:
     assert len(pipeline.client.calls) == 2
 
 
+def test_legacy_report_prompt_omits_model_scores(tmp_path) -> None:
+    pipeline = _pipeline(tmp_path)
+    detection = {
+        "image_id": "image-1",
+        "image_shape": [100, 200],
+        "segments": [
+            {
+                "class_name": "Crack",
+                "confidence": 0.02,
+                "sam_predicted_iou": 0.1,
+                "box_xyxy": [1, 2, 3, 4],
+            }
+        ],
+    }
+
+    pipeline.generate(detection)
+
+    prompt = pipeline.client.calls[0][1]
+    assert '"confidence"' not in prompt
+    assert '"sam_quality"' not in prompt
+
+
 def test_agent_report_entry_uses_formal_report_prompt(tmp_path) -> None:
     pipeline = _pipeline(tmp_path)
 

@@ -103,6 +103,9 @@ def test_valid_vision_result_produces_traceable_analysis(vision_result) -> None:
     assert result.risk_level == RiskLevel.MEDIUM
     assert result.references == (_chunks()[0].to_source_reference(),)
     assert rag.queries and "Crack" in rag.queries[0]
+    llm_payload = json.loads(llm.calls[0][1]["content"])
+    assert "confidence" not in llm_payload["selected_defects"][0]
+    assert "sam_predicted_iou" not in llm_payload["selected_defects"][0]
     assert AnalysisResult.model_validate_json(result.model_dump_json()) == result
     assert vision_result.model_dump_json() == before
 

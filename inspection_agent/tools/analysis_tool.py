@@ -243,7 +243,10 @@ def _build_messages(
     chunks: tuple[RagChunk, ...],
 ) -> list[dict[str, str]]:
     selected = [
-        defect.model_dump(mode="json")
+        defect.model_dump(
+            mode="json",
+            exclude={"confidence", "sam_predicted_iou"},
+        )
         for defect in request.vision_result.defects
         if defect.defect_id in set(target_ids)
     ]
@@ -266,8 +269,8 @@ def _build_messages(
         "retrieved_knowledge": knowledge,
     }
     system = (
-        "你是隧道病害分析助手。只分析输入中已有的视觉事实，不得把 detection confidence 或 "
-        "SAM IoU 当作工程风险等级，不得从 bbox、mask 像素面积推断真实尺寸、成因或结构安全结论。"
+        "你是隧道病害分析助手。只分析输入中已有的视觉事实，不得推测、评价或报告"
+        "检测置信度及分割质量分数，不得从 bbox、mask 像素面积推断真实尺寸、成因或结构安全结论。"
         "规范性结论只能引用 retrieved_knowledge，并在 used_reference_chunk_ids 中列出真实 chunk_id。"
         "证据不足时 risk_level 使用 unknown，并建议现场人工复核。只返回符合 AnalysisDraft 的 JSON 对象。"
     )

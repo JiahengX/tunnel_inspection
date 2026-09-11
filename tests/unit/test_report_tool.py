@@ -51,13 +51,14 @@ def _analysis(vision_result) -> AnalysisResult:
 
 
 class FakeReportPipeline:
-    def __init__(self, markdown: str) -> None:
-        self.markdown = markdown
+    def __init__(self, markdown: str | list[str]) -> None:
+        self.markdowns = [markdown] if isinstance(markdown, str) else markdown
         self.payloads = []
 
     def generate_agent_report(self, report_data):
         self.payloads.append(report_data)
-        return self.markdown
+        index = min(len(self.payloads) - 1, len(self.markdowns) - 1)
+        return self.markdowns[index]
 
 
 def _policy(tmp_path) -> ArtifactPolicy:
@@ -93,6 +94,9 @@ def test_report_with_vision_and_analysis_writes_valid_markdown(tmp_path, vision_
     assert pipeline.payloads[0]["analysis_status"] == "completed"
     assert pipeline.payloads[0]["knowledge_references"][0]["chunk_id"] == "chunk-8"
     assert pipeline.payloads[0]["model_detection_facts"]["image_hash"] == vision_result.image_hash
+    defect_payload = pipeline.payloads[0]["model_detection_facts"]["defects"][0]
+    assert "confidence" not in defect_payload
+    assert "sam_predicted_iou" not in defect_payload
     assert request.model_dump_json() == before
     assert ReportResult.model_validate_json(result.model_dump_json()) == result
 
@@ -208,4 +212,23 @@ def test_missing_required_heading_does_not_write_file(tmp_path, vision_result) -
 
     assert isinstance(result, ToolErrorEnvelope)
     assert result.error.code == "REPORT_CONTENT_INVALID"
+    assert len(pipeline.payloads) == 2
     assert not adapter.report_root.exists()
+
+
+def test_missing_required_heading_is_repaired_once(tmp_path, vision_result) -> None:
+    pipeline = FakeReportPipeline(
+        ["# 隧道巡检与运维报告\n\n内容不完整", _markdown()]
+    )
+
+    result = ReportToolAdapter(pipeline, _policy(tmp_path))(
+        ReportRequest(
+            vision_result=vision_result,
+            analysis_result=_analysis(vision_result),
+        )
+    )
+
+    assert isinstance(result, ReportResult)
+    assert len(pipeline.payloads) == 2
+    feedback = pipeline.payloads[1]["report_generation_feedback"]
+    assert "## 3. 病害统计" in feedback["missing_headings"]
