@@ -243,12 +243,14 @@ class InspectionAgent:
 
     def _log_tool_completion(self, execution: ToolExecution) -> None:
         LOGGER.info(
-            "inspection_tool_call_completed session_id=%s call_id=%s tool=%s success=%s cached=%s error_code=%s",
+            "inspection_tool_call_completed session_id=%s call_id=%s tool=%s success=%s cached=%s duration_ms=%.3f pipeline_timing_ms=%s error_code=%s",
             self.runtime.state.session_id,
             execution.call_id,
             execution.name,
             execution.success,
             execution.cached,
+            execution.duration_ms,
+            execution.pipeline_timing_ms,
             None if execution.error is None else execution.error.code,
         )
 

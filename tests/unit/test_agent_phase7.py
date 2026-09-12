@@ -171,6 +171,13 @@ def test_cached_attachment_is_reused_without_mcp_vision_call(tmp_path, vision_re
     image.parent.mkdir()
     image.write_bytes(b"same")
     expected = _vision_for_file(vision_result, image)
+    expected = expected.model_copy(
+        update={
+            "metadata": expected.metadata.model_copy(
+                update={"timing_ms": {"yolo_inference_ms": 12.5}}
+            )
+        }
+    )
     model = ScriptedModel(
         _call("vision_tool", {}, 1),
         AgentTurn(content="首次完成"),
@@ -179,11 +186,18 @@ def test_cached_attachment_is_reused_without_mcp_vision_call(tmp_path, vision_re
     )
     agent, _, tools, _ = _setup(tmp_path, expected, model)
 
-    asyncio.run(agent.run("检测", image_path=str(image)))
+    first = asyncio.run(agent.run("检测", image_path=str(image)))
     second = asyncio.run(agent.run("再次查看", image_path=str(image)))
 
     assert [name for name, _ in tools.calls] == ["vision_tool"]
+    assert first.tool_executions[0].cached is False
+    assert first.tool_executions[0].duration_ms >= 0
+    assert first.tool_executions[0].pipeline_timing_ms == {
+        "yolo_inference_ms": 12.5
+    }
     assert second.tool_executions[0].cached is True
+    assert second.tool_executions[0].duration_ms >= 0
+    assert second.tool_executions[0].pipeline_timing_ms == {}
 
 
 def test_simple_fact_followup_uses_zero_tools_and_projection_has_no_path(tmp_path, vision_result) -> None:

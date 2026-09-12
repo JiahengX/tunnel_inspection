@@ -6,6 +6,7 @@ import hashlib
 import json
 import mimetypes
 import shutil
+import time
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -49,6 +50,8 @@ class ToolExecution(BaseModel):
     name: str
     success: bool
     cached: bool = False
+    duration_ms: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    pipeline_timing_ms: dict[str, float] = Field(default_factory=dict)
     error: ToolError | None = None
 
 
@@ -213,6 +216,7 @@ class AgentRuntime:
         intent: BaseModel,
         user_prompt: str,
     ) -> tuple[ToolExecution, dict[str, Any]]:
+        started_at = time.perf_counter()
         if name == "vision_tool" and isinstance(intent, VisionIntent):
             result, cached = await self._vision()
         elif name == "analysis_tool" and isinstance(intent, AnalysisIntent):
@@ -222,25 +226,47 @@ class AgentRuntime:
         else:
             result, cached = _error("INVALID_TOOL_ARGUMENTS", "Tool intent type does not match tool name."), False
 
+        duration_ms = (time.perf_counter() - started_at) * 1000.0
+        pipeline_timing_ms = (
+            dict(result.metadata.timing_ms)
+            if name == "vision_tool"
+            and isinstance(result, VisionResult)
+            and not cached
+            else {}
+        )
+
         if isinstance(result, ToolErrorEnvelope):
             execution = ToolExecution(
                 call_id=call_id,
                 name=name,
                 success=False,
                 cached=cached,
+                duration_ms=duration_ms,
+                pipeline_timing_ms=pipeline_timing_ms,
                 error=result.error,
             )
             observation = {
                 "ok": False,
                 "error": result.error.model_dump(mode="json"),
+                "duration_ms": duration_ms,
+                "pipeline_timing_ms": pipeline_timing_ms,
                 "state_facts": self.state_projection(),
             }
         else:
-            execution = ToolExecution(call_id=call_id, name=name, success=True, cached=cached)
+            execution = ToolExecution(
+                call_id=call_id,
+                name=name,
+                success=True,
+                cached=cached,
+                duration_ms=duration_ms,
+                pipeline_timing_ms=pipeline_timing_ms,
+            )
             observation = {
                 "ok": True,
                 "tool": name,
                 "cached": cached,
+                "duration_ms": duration_ms,
+                "pipeline_timing_ms": pipeline_timing_ms,
                 "state_facts": self.state_projection(),
             }
         return execution, observation

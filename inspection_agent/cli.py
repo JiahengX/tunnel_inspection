@@ -252,6 +252,22 @@ def _write_response(
         write_output(response.model_dump_json(indent=2))
     else:
         write_output(f"Agent: {response.text}")
+        if response.tool_executions:
+            write_output("工具耗时：")
+        for execution in response.tool_executions:
+            cache_status = (
+                "hit"
+                if execution.cached
+                else "miss"
+                if execution.name == "vision_tool"
+                else "n/a"
+            )
+            write_output(
+                f"- {execution.name}: {execution.duration_ms:.3f} ms "
+                f"(success={str(execution.success).lower()}, cache={cache_status})"
+            )
+            for name, duration_ms in execution.pipeline_timing_ms.items():
+                write_output(f"  - {name}: {duration_ms:.3f} ms")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

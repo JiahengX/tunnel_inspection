@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from inspection_agent.agent import AgentResponse
+from inspection_agent.agent import AgentResponse, ToolExecution
 from inspection_agent.cli import (
     _absolute_path_preserving_symlinks,
     _mcp_environment,
+    _write_response,
     parse_args,
     run_session,
 )
@@ -87,6 +88,58 @@ def test_one_shot_session_passes_image_and_can_emit_json(tmp_path) -> None:
     assert exit_code == 0
     assert agent.calls == [("检测", str(image))]
     assert json.loads(outputs[0])["text"] == "完成：检测"
+
+
+def test_text_response_prints_tool_and_pipeline_timings() -> None:
+    outputs: list[str] = []
+    response = AgentResponse(
+        text="检测完成",
+        finish_reason="completed",
+        tool_executions=(
+            ToolExecution(
+                call_id="vision-1",
+                name="vision_tool",
+                success=True,
+                cached=False,
+                duration_ms=25.5,
+                pipeline_timing_ms={
+                    "yolo_inference_ms": 10.25,
+                    "sam_image_encoder_ms": 12.0,
+                },
+            ),
+        ),
+    )
+
+    _write_response(response, json_output=False, write_output=outputs.append)
+
+    assert outputs == [
+        "Agent: 检测完成",
+        "工具耗时：",
+        "- vision_tool: 25.500 ms (success=true, cache=miss)",
+        "  - yolo_inference_ms: 10.250 ms",
+        "  - sam_image_encoder_ms: 12.000 ms",
+    ]
+
+
+def test_text_response_marks_cached_vision_without_old_pipeline_timings() -> None:
+    outputs: list[str] = []
+    response = AgentResponse(
+        text="复用完成",
+        finish_reason="completed",
+        tool_executions=(
+            ToolExecution(
+                call_id="vision-2",
+                name="vision_tool",
+                success=True,
+                cached=True,
+                duration_ms=0.2,
+            ),
+        ),
+    )
+
+    _write_response(response, json_output=False, write_output=outputs.append)
+
+    assert outputs[-1] == "- vision_tool: 0.200 ms (success=true, cache=hit)"
 
 
 def test_interactive_session_keeps_one_agent_and_consumes_selected_image(tmp_path) -> None:
