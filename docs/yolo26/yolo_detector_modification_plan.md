@@ -21,13 +21,12 @@
 
 方案遵循以下约束：
 
-1. **单变量消融优先**：Baseline、Hard Negative、P2、ASPP、StripConv、Curriculum 等必须先分别实验，确认单项有效后再考虑组合；
-2. **不预设胜者**：Hard Negative 与 Pipe auxiliary/distractor class 是两个独立实验，不提前认定哪一种更优；
-3. **主要任务保持不变**：最终部署和主要指标仍只关注 Crack、Spalling、Water stain；
-4. **最小改动**：复用现有训练、评估和数据准备入口，避免为每个实验复制训练脚本；
-5. **配置驱动**：模型拓扑优先使用 model YAML 表达，自定义层采用明确、可验证的模块注册；
-6. **按需创建**：只有开始实现某项实验时，才创建对应文件或目录，不为未来功能预建大量空目录和空文件；
-7. **评估口径固定**：除被研究的单一变量外，数据划分、预训练权重、随机种子、训练轮次、输入尺寸、batch size 和评估参数保持一致。
+1. **单变量消融优先**：Baseline、P2、ASPP、StripConv、Curriculum、Pipe auxiliary class 等必须先分别实验，确认单项有效后再考虑组合；
+2. **主要任务保持不变**：最终部署和主要指标仍只关注 Crack、Spalling、Water stain；
+3. **最小改动**：复用现有训练、评估和数据准备入口，避免为每个实验复制训练脚本；
+4. **配置驱动**：模型拓扑优先使用 model YAML 表达，自定义层采用明确、可验证的模块注册；
+5. **按需创建**：只有开始实现某项实验时，才创建对应文件或目录，不为未来功能预建大量空目录和空文件；
+6. **评估口径固定**：除被研究的单一变量外，数据划分、预训练权重、随机种子、训练轮次、输入尺寸、batch size 和评估参数保持一致。
 
 ---
 
@@ -51,27 +50,7 @@ Baseline 是后续所有单变量实验的统一对照组。不能一边更改�
 
 ## 3. 计划中的独立实验
 
-### 3.1 Hard Negative（背景负样本实验）
-
-目的：减少水管等背景结构被误识别为 Water stain。
-
-定义：
-
-- 加入包含水管、线缆、接缝、阴影等易混淆结构，但**没有任何目标病害框**的图片；
-- 对应 YOLO 标签为空标签；
-- 类别集合仍保持三类：Crack、Spalling、Water stain；
-- 不把 pipe 标成第 4 类。
-
-该实验只改变训练数据中的背景负样本组成，不同时引入 P2、ASPP、StripConv、Curriculum 或 Pipe 第四类。需要检查空标签格式、负样本比例及 train/val/test 泄漏，避免大量负样本压制正样本学习。
-
-主要比较：
-
-- Water stain 的 precision、recall、AP；
-- 水管相关 FP 数量和比例；
-- 三类总体 mAP；
-- 其他类别是否因负样本比例变化而退化。
-
-### 3.2 Pipe auxiliary/distractor class（第四类辅助干扰物实验）
+### 3.1 Pipe auxiliary/distractor class（第四类辅助干扰物实验）
 
 目的：让模型在训练时显式学习 Pipe 与 Water stain 的类别边界。
 
@@ -81,11 +60,11 @@ Baseline 是后续所有单变量实验的统一对照组。不能一边更改�
 - 训练类别为 Crack、Spalling、Water stain、Pipe；
 - 最终部署输出过滤掉 Pipe；
 - 主要评估仍只报告前三类指标，同时可额外记录 Pipe 指标用于诊断；
-- 该实验需要独立的四类 dataset YAML、标签版本和模型输出头，不能与三类 Baseline 或 Hard Negative 结果混用。
+- 该实验需要独立的四类 dataset YAML、标签版本和模型输出头，不能与三类 Baseline 结果混用。
 
-Pipe 第四类与 Hard Negative 的监督信号不同：前者告诉模型“这里是 Pipe”，后者只告诉模型“这里不是三类病害”。两者必须作为独立消融实验，不混称为同一种 partial-set 方法，也不暂时判断哪一个一定更优。只有在各自单独验证后，才讨论是否需要组合。
+Pipe 第四类实验通过显式类别监督告诉模型“这里是 Pipe”。该实验应独立验证，不能与其他模型或训练策略改动同时首次引入。
 
-### 3.3 P2 Detection Head
+### 3.2 P2 Detection Head
 
 目的：增强小目标检测能力，主要针对小 Crack 和小面积 Spalling。
 
@@ -97,19 +76,19 @@ Pipe 第四类与 Hard Negative 的监督信号不同：前者告诉模型“这
 - 参数量、FLOPs、显存和推理时延；
 - 高分辨率特征是否引入更多背景 FP。
 
-### 3.4 ASPP
+### 3.3 ASPP
 
 目的：增强多尺度上下文信息，提高不同尺度病害的特征提取能力。
 
 计划尝试 ASPP（Atrous Spatial Pyramid Pooling），以不同 dilation rate 的空洞卷积获得多尺度感受野后融合。ASPP 属于自定义模型模块，应单独验证放置位置、通道推导以及与 YOLO26 现有多尺度结构是否功能重复。
 
-### 3.5 StripConv
+### 3.4 StripConv
 
 目的：增强 Crack 这类细长目标的方向性特征提取能力。
 
 第一阶段优先尝试结构和实现风险较低的长条卷积，例如 `1×k` 与 `k×1`。StripConv 应作为独立模型变体评估，不能与 ASPP 或 P2 同时首次引入。
 
-### 3.6 Curriculum Learning
+### 3.5 Curriculum Learning
 
 目的：让模型按照样本难度逐步学习，而不是从训练开始就完全随机混合所有样本。
 
@@ -123,7 +102,7 @@ Pipe 第四类与 Hard Negative 的监督信号不同：前者告诉模型“这
 
 Curriculum 属于训练调度策略，不等同于静态 weighted sampler。实现前需要明确难度定义、阶段切换规则及其与现有 sampler 的互斥或协作关系。单项实验时保持模型结构为 Baseline。
 
-### 3.7 SnakeConv（后续高风险结构实验）
+### 3.6 SnakeConv（后续高风险结构实验）
 
 Dynamic Snake Convolution 等动态细长结构卷积可作为 StripConv 之后的候选实验。由于其自定义算子、训练稳定性、导出兼容性和部署成本更高，当前不优先创建相关代码或目录。
 
@@ -135,7 +114,6 @@ Dynamic Snake Convolution 等动态细长结构卷积可作为 StripConv 之后�
 
 ```text
 Baseline 固化
-  → Hard Negative
   → P2
   → ASPP
   → StripConv
@@ -151,7 +129,6 @@ Baseline 固化
 | 实验 | 相对 Baseline 唯一变化 | 类别数 | 主要验证问题 |
 |---|---|---:|---|
 | Baseline | 无 | 3 | 建立稳定对照结果 |
-| Hard Negative | 增加无病害框的干扰物图片 | 3 | 是否减少水管导致的 Water stain FP |
 | P2 | 增加 P2 检测分支 | 3 | 是否改善小病害 recall/AP |
 | ASPP | 加入 ASPP 模块 | 3 | 多尺度上下文是否有效 |
 | StripConv | 加入长条卷积模块 | 3 | Crack 检测是否改善 |
@@ -159,7 +136,7 @@ Baseline 固化
 | Pipe auxiliary class | Pipe 作为第 4 类 | 4（主评估 3 类） | 显式类别监督是否减少混淆 |
 | SnakeConv | 加入动态蛇形卷积 | 3 | 是否优于 StripConv 且部署成本可接受 |
 
-组合实验只使用单项实验中已确认有效的模块，并继续保持可解释性。例如，先验证 `P2 + Hard Negative`，不直接一次叠加 P2、ASPP、StripConv、Curriculum 和 Pipe 第四类。
+组合实验只使用单项实验中已确认有效的模块，并继续保持可解释性。例如，先验证两个已独立确认有效的模块，不直接一次叠加 P2、ASPP、StripConv、Curriculum 和 Pipe 第四类。
 
 ---
 
@@ -253,7 +230,7 @@ yolo_detector/
 
 ### 7.1 当前阶段建议存在
 
-在 Baseline 固化和 Hard Negative 设计阶段，建议维持小而清晰的结构。下列树表示当前阶段应保留或在真正开始该阶段时整理出的职责边界；本文不执行这些迁移：
+在 Baseline 固化阶段，建议维持小而清晰的结构。下列树表示当前阶段应保留或在真正开始该阶段时整理出的职责边界；本文不执行这些迁移：
 
 ```text
 yolo_detector/
@@ -262,12 +239,9 @@ yolo_detector/
 ├── configs/
 │   ├── yolo.yaml                         # 当前兼容配置，迁移期间保留
 │   ├── experiments/
-│   │   ├── baseline.yaml                 # Baseline 实验配置
-│   │   └── hard_negative.yaml            # 开始 Hard Negative 实验时创建
+│   │   └── baseline.yaml                 # Baseline 实验配置
 │   └── datasets/
-│       ├── tunnel_3class.yaml            # 固化三类 dataset/split
-│       └── tunnel_3class_hard_negative.yaml
-│                                           # 真正准备好负样本数据后创建
+│       └── tunnel_3class.yaml            # 固化三类 dataset/split
 ├── augmentation/                         # 当前已有，暂不为重构而迁移
 │   ├── build_augmented_dataset.py
 │   ├── crop_augmentation.py
@@ -281,8 +255,7 @@ yolo_detector/
 │   ├── evaluate_pipeline.py              # 框去重/合并后的评估
 │   ├── predict.py
 │   ├── prepare_yolo_dataset.py
-│   ├── prepare_augmented.py
-│   └── prepare_hard_negatives.py         # 开始 Hard Negative 数据准备时再创建
+│   └── prepare_augmented.py
 ├── yolo/
 │   ├── detector.py
 │   ├── trainer.py
@@ -297,7 +270,6 @@ yolo_detector/
 
 - 当前已有文件先保持原位，避免只为目录美观进行大范围迁移；
 - `configs/experiments/` 和 `configs/datasets/` 只在开始固化配置时创建；
-- `prepare_hard_negatives.py` 只在 Hard Negative 数据规则确定后创建；
 - 不需要为每个实验增加一个 `train_xxx.py`；统一由 `train.py` 读取实验配置；
 - `prepare_dataset.py` 与 `prepare_yolo_dataset.py` 存在入口重叠，未来可在确认调用关系后保留一个主实现和一个兼容入口，但当前不删除。
 
