@@ -12,12 +12,16 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from yolo_detector.yolo.trainer import YOLOTrainer
+from yolo_detector.yolo.trainer import DEFAULT_CONFIG, YOLOTrainer
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train YOLO tunnel defect detector.")
-    parser.add_argument("--config", type=Path, default=Path("yolo_detector/configs/yolo.yaml"))
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path(DEFAULT_CONFIG),
+    )
     parser.add_argument("--data", type=Path, default=None)
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)

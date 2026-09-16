@@ -1,9 +1,0 @@
-path: yolo_detector/datasets
-train: images/train
-val: images/val
-test: images/test
-
-names:
-  0: Crack
-  1: Spalling
-  2: Water stain

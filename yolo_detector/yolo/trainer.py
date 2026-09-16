@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import platform
+import subprocess
+import sys
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +17,7 @@ from yolo_detector.sampling.weighted_sampler import install_weighted_sampler_pat
 
 
 ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG = "yolo_detector/configs/experiments/baseline.yaml"
 
 
 def load_yaml(path: str | Path) -> dict[str, Any]:
@@ -23,17 +30,141 @@ def resolve_project_path(path: str | Path) -> Path:
     return path if path.is_absolute() else ROOT / path
 
 
+def _serializable(value: Any) -> Any:
+    """Convert training/runtime values into YAML/JSON-safe values."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): _serializable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_serializable(item) for item in value]
+    if hasattr(value, "item"):
+        try:
+            return _serializable(value.item())
+        except (TypeError, ValueError):
+            pass
+    if hasattr(value, "tolist"):
+        try:
+            return _serializable(value.tolist())
+        except (TypeError, ValueError):
+            pass
+    if hasattr(value, "__dict__"):
+        return _serializable(vars(value))
+    return str(value)
+
+
+def _sha256(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as file_obj:
+        for chunk in iter(lambda: file_obj.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _git_commit() -> str | None:
+    completed = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        return None
+    return completed.stdout.strip() or None
+
+
+def _runtime_versions() -> dict[str, Any]:
+    import torch
+    import ultralytics
+
+    return {
+        "python": platform.python_version(),
+        "python_executable": sys.executable,
+        "ultralytics": getattr(ultralytics, "__version__", "unknown"),
+        "pytorch": getattr(torch, "__version__", "unknown"),
+        "cuda": getattr(getattr(torch, "version", None), "cuda", None),
+        "cudnn": torch.backends.cudnn.version() if torch.backends.cudnn.is_available() else None,
+    }
+
+
+def _trainer_args(trainer: Any) -> dict[str, Any]:
+    args = getattr(trainer, "args", {})
+    if isinstance(args, dict):
+        return _serializable(args)
+    return _serializable(vars(args)) if hasattr(args, "__dict__") else {}
+
+
+def _write_yaml(path: Path, value: Any) -> None:
+    with path.open("w", encoding="utf-8") as file_obj:
+        yaml.safe_dump(_serializable(value), file_obj, allow_unicode=True, sort_keys=False)
+
+
+def _write_json(path: Path, value: Any) -> None:
+    with path.open("w", encoding="utf-8") as file_obj:
+        json.dump(_serializable(value), file_obj, ensure_ascii=False, indent=2)
+        file_obj.write("\n")
+
+
 class YOLOTrainer:
-    def __init__(self, config_path: str | Path = "yolo_detector/configs/yolo.yaml") -> None:
+    def __init__(self, config_path: str | Path = DEFAULT_CONFIG) -> None:
         from ultralytics import YOLO
 
-        self.config = load_yaml(config_path)
+        self.config_path = resolve_project_path(config_path).resolve()
+        self.config = load_yaml(self.config_path)
         model_path = resolve_project_path(self.config["model"]).resolve()
         if not model_path.exists():
             raise FileNotFoundError(f"YOLO weight file not found: {model_path}")
+        self.model_path = model_path
         print(f"Loading YOLO weights: {model_path}")
         print(f"YOLO weight size: {model_path.stat().st_size / 1024 / 1024:.2f} MB")
         self.model = YOLO(str(model_path))
+
+    def _register_reproducibility_callbacks(
+        self,
+        *,
+        resolved_config: dict[str, Any],
+        data_path: Path,
+    ) -> None:
+        def write_run_inputs(trainer: Any) -> None:
+            save_dir = Path(trainer.save_dir)
+            save_dir.mkdir(parents=True, exist_ok=True)
+
+            actual_args = _trainer_args(trainer)
+            experiment_snapshot = deepcopy(resolved_config)
+            experiment_snapshot["ultralytics_args"] = actual_args
+            _write_yaml(save_dir / "experiment.resolved.yaml", experiment_snapshot)
+
+            model_yaml = getattr(getattr(trainer, "model", None), "yaml", None)
+            if model_yaml is None:
+                model_yaml = getattr(getattr(self.model, "model", None), "yaml", {})
+            _write_yaml(save_dir / "model.yaml", model_yaml or {"pretrained_weights": str(self.model_path)})
+            _write_yaml(save_dir / "dataset.yaml", load_yaml(data_path))
+
+            metadata = {
+                "git_commit": _git_commit(),
+                "versions": _runtime_versions(),
+                "pretrained_weights": {
+                    "path": str(self.model_path),
+                    "sha256": _sha256(self.model_path),
+                },
+                "seed": actual_args.get("seed"),
+                "imgsz": actual_args.get("imgsz"),
+                "batch": actual_args.get("batch"),
+                "epochs": actual_args.get("epochs"),
+            }
+            _write_json(save_dir / "metadata.json", metadata)
+
+        def write_final_metrics(trainer: Any) -> None:
+            save_dir = Path(trainer.save_dir)
+            _write_json(save_dir / "metrics.json", getattr(trainer, "metrics", {}) or {})
+
+        self.model.add_callback("on_train_start", write_run_inputs)
+        self.model.add_callback("on_train_end", write_final_metrics)
 
     def train(self, **overrides: Any):
         train_cfg = dict(self.config.get("train", {}))
@@ -47,15 +178,36 @@ class YOLOTrainer:
         weighted_sampler_reference_data = train_cfg.pop("weighted_sampler_reference_data", weighted_sampler_reference_data)
         if use_weighted_sampler:
             install_weighted_sampler_patch(reference_dataset_dir=resolve_project_path(weighted_sampler_reference_data))
+        name = str(self.config.get("name", "yolo26_tunnel"))
+        exist_ok = bool(self.config.get("exist_ok", False))
+        resolved_config = deepcopy(self.config)
+        resolved_config.update(
+            {
+                "model": str(self.model_path),
+                "data": str(data_path),
+                "project": str(project_path),
+                "name": name,
+                "exist_ok": exist_ok,
+                "train": {
+                    **train_cfg,
+                    "use_weighted_sampler": use_weighted_sampler,
+                },
+            }
+        )
+        if weighted_sampler_reference_data is not None:
+            resolved_config["train"]["weighted_sampler_reference_data"] = str(
+                resolve_project_path(weighted_sampler_reference_data).resolve()
+            )
+        self._register_reproducibility_callbacks(resolved_config=resolved_config, data_path=data_path)
         print(f"YOLO data yaml: {data_path}")
         print(f"YOLO project dir: {project_path}")
-        print(f"YOLO run name: {self.config.get('name', 'yolo26_tunnel')}")
-        print(f"YOLO exist_ok: {self.config.get('exist_ok', False)}")
+        print(f"YOLO run name: {name}")
+        print(f"YOLO exist_ok: {exist_ok}")
         results = self.model.train(
             data=str(data_path),
             project=str(project_path),
-            name=str(self.config.get("name", "yolo26_tunnel")),
-            exist_ok=bool(self.config.get("exist_ok", False)),
+            name=name,
+            exist_ok=exist_ok,
             **train_cfg,
         )
         trainer = getattr(self.model, "trainer", None)
