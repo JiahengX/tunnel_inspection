@@ -17,9 +17,9 @@ from yolo_detector.yolo.evaluator import YOLOEvaluator
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate YOLO tunnel defect detector.")
-    parser.add_argument("--config", type=Path, default=Path("yolo_detector/configs/yolo.yaml"))
-    parser.add_argument("--model", type=Path, default=None, help="Override the model path from the config file.")
-    parser.add_argument("--data", type=Path, default=None, help="Override the dataset YAML from the config file.")
+    parser.add_argument("--config", type=Path, default=Path("yolo_detector/configs/predict.yaml"))
+    parser.add_argument("--model", type=Path, required=True, help="YOLO weights to evaluate.")
+    parser.add_argument("--data", type=Path, required=True, help="Dataset YAML to evaluate.")
     parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--imgsz", type=int, default=None)
     parser.add_argument("--device", default=None)

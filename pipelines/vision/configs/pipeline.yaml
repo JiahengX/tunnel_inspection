@@ -1,9 +1,9 @@
 yolo:
-  weights: yolo_detector/weights/yolo26n.pt
+  weights: yolo_detector/outputs/runs/yolo26_tunnel/weights/best.pt
   device: cuda:0
-  image_size: 1280
-  conf_threshold: 0.10
-  iou_threshold: 0.70
+  image_size: 1760
+  conf_threshold: 0.01
+  iou_threshold: 0.50
 
 sam:
   model_type: vit_b

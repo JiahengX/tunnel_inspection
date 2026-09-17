@@ -203,17 +203,21 @@ def _box_payload(box: EvalBox, matched: bool) -> dict[str, Any]:
 class YOLOEvaluator:
     def __init__(
         self,
-        config_path: str | Path = "yolo_detector/configs/yolo.yaml",
+        config_path: str | Path = "yolo_detector/configs/predict.yaml",
         model_path: str | Path | None = None,
     ) -> None:
         from ultralytics import YOLO
 
         self.config = load_yaml(config_path)
-        configured_model = model_path if model_path is not None else self.config["model"]
+        configured_model = model_path if model_path is not None else self.config.get("model")
+        if configured_model is None:
+            raise ValueError("model_path is required when the config has no top-level 'model' value")
         self.model = YOLO(str(resolve_project_path(configured_model).resolve()))
 
     def data_path(self, override: str | Path | None = None) -> Path:
-        configured_data = override if override is not None else self.config["data"]
+        configured_data = override if override is not None else self.config.get("data")
+        if configured_data is None:
+            raise ValueError("data is required when the config has no top-level 'data' value")
         return resolve_project_path(configured_data).resolve()
 
     def evaluate(self, data: str | Path | None = None, split: str = "val", **overrides: Any):

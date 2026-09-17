@@ -18,15 +18,15 @@ from yolo_detector.yolo.pipeline_evaluator import PipelineYOLOEvaluator
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate YOLO with Vision Pipeline box merging.")
-    parser.add_argument("--config", type=Path, default=Path("yolo_detector/configs/yolo.yaml"))
+    parser.add_argument("--config", type=Path, default=Path("yolo_detector/configs/predict.yaml"))
     parser.add_argument(
         "--pipeline-config",
         type=Path,
         default=Path("pipelines/vision/configs/pipeline.yaml"),
         help="Vision Pipeline config used for YOLO and box-merge defaults.",
     )
-    parser.add_argument("--model", type=Path, default=None)
-    parser.add_argument("--data", type=Path, default=None)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--imgsz", type=int, default=None)
     parser.add_argument("--device", default=None)
@@ -49,8 +49,7 @@ def main() -> None:
     pipeline_config = load_yaml(resolve_project_path(args.pipeline_config))
     yolo_config = pipeline_config.get("yolo", {})
     merge_config = pipeline_config.get("box_merge", {})
-    model_path = args.model or yolo_config.get("weights")
-    evaluator = PipelineYOLOEvaluator(args.config, model_path=model_path)
+    evaluator = PipelineYOLOEvaluator(args.config, model_path=args.model)
     image_size = args.imgsz if args.imgsz is not None else int(yolo_config.get("image_size", 1280))
     device = args.device if args.device is not None else str(yolo_config.get("device", "cuda:0"))
     confidence = args.conf if args.conf is not None else float(yolo_config.get("conf_threshold", 0.02))

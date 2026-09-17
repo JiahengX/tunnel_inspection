@@ -1,0 +1,7 @@
+predict:
+  conf: 0.01
+  iou: 0.5
+  imgsz: 1760
+  device: cuda:0
+  box_padding_ratio: 0.05
+  min_box_size: 2

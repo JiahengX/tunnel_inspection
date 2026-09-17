@@ -25,7 +25,8 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Predict YOLO boxes for tunnel defect images.")
-    parser.add_argument("--config", type=Path, default=Path("yolo_detector/configs/yolo.yaml"))
+    parser.add_argument("--config", type=Path, default=Path("yolo_detector/configs/predict.yaml"))
+    parser.add_argument("--model", type=Path, required=True, help="YOLO weights used for prediction.")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output_dir", type=Path, default=Path("yolo_detector/outputs/results"))
     return parser.parse_args()
@@ -49,7 +50,7 @@ def main() -> None:
     cfg = load_yaml(args.config)
     pred_cfg = cfg.get("predict", {})
     detector = YOLODetector(
-        cfg["model"],
+        args.model,
         device=pred_cfg.get("device", "cuda:0"),
         conf_threshold=float(pred_cfg.get("conf", 0.25)),
         iou_threshold=float(pred_cfg.get("iou", 0.7)),

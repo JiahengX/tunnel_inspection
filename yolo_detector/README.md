@@ -9,7 +9,7 @@ yolo_detector/
 ├── configs/
 │   ├── experiments/baseline.yaml
 │   ├── datasets/tunnel_3class.yaml
-│   └── yolo.yaml
+│   └── predict.yaml
 ├── weights/
 ├── datasets/
 ├── yolo/
@@ -27,17 +27,21 @@ python yolo_detector/scripts/train.py
 
 `scripts/train.py` uses `configs/experiments/baseline.yaml` by default. Existing CLI
 overrides such as `--epochs`, `--batch`, `--imgsz`, and `--data` take precedence over
-the experiment config. The legacy config remains available through
-`--config yolo_detector/configs/yolo.yaml`.
+the experiment config.
 
 Predict:
 
 ```bash
-python yolo_detector/scripts/predict.py --input data/original_data --output_dir yolo_detector/outputs/results
+python yolo_detector/scripts/predict.py \
+  --model outputs/yolo/runs/example/weights/best.pt \
+  --input data/original_data \
+  --output_dir yolo_detector/outputs/results
 ```
 
 Evaluate:
 
 ```bash
-python yolo_detector/scripts/evaluate.py --config yolo_detector/configs/yolo.yaml
+python yolo_detector/scripts/evaluate.py \
+  --model outputs/yolo/runs/example/weights/best.pt \
+  --data data/derived/yolo/augmented_4_nopipe/data.yaml
 ```
