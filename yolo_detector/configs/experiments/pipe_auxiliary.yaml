@@ -1,0 +1,18 @@
+schema_version: 1
+experiment: pipe_auxiliary
+
+model: yolo_detector/weights/yolo26n.pt
+data: data/derived/yolo/augmented_4/data.yaml
+
+project: outputs/yolo/runs
+name: e1_pipe_auxiliary
+exist_ok: true
+
+train:
+  epochs: 100
+  batch: 32
+  imgsz: 1760
+  device: cuda:0
+  workers: 12
+  use_weighted_sampler: false
+  weighted_sampler_reference_data: data/derived/yolo/original

@@ -1,11 +1,11 @@
 schema_version: 1
-experiment: baseline
+experiment: baseline_reproduced
 
 model: yolo_detector/weights/yolo26n.pt
-data: data/derived/yolo/augmented/data.yaml
+data: data/derived/yolo/augmented_4_nopipe/data.yaml
 
 project: outputs/yolo/runs
-name: yolo26_tunnel
+name: e0_baseline_reproduced
 exist_ok: true
 
 train:
@@ -14,6 +14,5 @@ train:
   imgsz: 1760
   device: cuda:0
   workers: 12
-
   use_weighted_sampler: false
   weighted_sampler_reference_data: data/derived/yolo/original
