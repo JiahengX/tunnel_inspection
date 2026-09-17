@@ -204,3 +204,4 @@ pp_outputs/
 /data
 /outputs
 /checkpoints
+/yolo26n.pt
