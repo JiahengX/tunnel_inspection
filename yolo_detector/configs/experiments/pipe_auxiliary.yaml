@@ -1,7 +1,7 @@
 schema_version: 1
 experiment: pipe_auxiliary
 
-model: yolo_detector/weights/yolo26n.pt
+model: checkpoints/weights/yolo26n.pt
 data: data/derived/yolo/augmented_4/data.yaml
 
 project: outputs/yolo/runs
