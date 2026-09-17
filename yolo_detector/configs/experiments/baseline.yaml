@@ -2,9 +2,9 @@ schema_version: 1
 experiment: baseline
 
 model: yolo_detector/weights/yolo26n.pt
-data: yolo_detector/datasets/9b/augmented/data.yaml
+data: data/derived/yolo/augmented/data.yaml
 
-project: yolo_detector/outputs/runs
+project: outputs/yolo/runs
 name: yolo26_tunnel
 exist_ok: true
 
@@ -16,4 +16,4 @@ train:
   workers: 12
 
   use_weighted_sampler: false
-  weighted_sampler_reference_data: yolo_detector/datasets/original
+  weighted_sampler_reference_data: data/derived/yolo/original

@@ -42,6 +42,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mosaic_count", type=int, default=0)
     parser.add_argument("--copy_images", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--include_pipe",
+        action="store_true",
+        help="Preserve class 3 Pipe boxes without using them for augmentation sampling decisions.",
+    )
     return parser.parse_args()
 
 

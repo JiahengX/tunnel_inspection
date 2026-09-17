@@ -17,6 +17,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 
 DEFECT_LABELS = ("Crack", "Spalling", "Water stain")
+PIPE_CLASS_NAME = "Pipe"
+PIPE_LABELME_LABEL = "Utility pipeline"
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".JPG", ".JPEG", ".PNG")
 SPLITS = ("train", "val", "test")
 
@@ -27,6 +29,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--split_dir", type=Path, default=Path("data/splits_9"))
     parser.add_argument("--output_dir", type=Path, default=Path("yolo_detector/datasets/original"))
     parser.add_argument("--copy_images", action="store_true", help="Copy images instead of creating symlinks.")
+    parser.add_argument(
+        "--include_pipe",
+        action="store_true",
+        help=f"Map LabelMe label '{PIPE_LABELME_LABEL}' to YOLO class 3 ({PIPE_CLASS_NAME}).",
+    )
     return parser.parse_args()
 
 
@@ -83,9 +90,10 @@ def box_to_yolo(box: tuple[float, float, float, float], width: int, height: int)
     return cx / width, cy / height, box_w / width, box_h / height
 
 
-def label_lines(annotation: dict, json_path: Path) -> list[str]:
+def label_lines(annotation: dict, json_path: Path, class_to_id: dict[str, int] | None = None) -> list[str]:
     width, height = image_size(annotation)
-    class_to_id = {name: idx for idx, name in enumerate(DEFECT_LABELS)}
+    if class_to_id is None:
+        class_to_id = {name: idx for idx, name in enumerate(DEFECT_LABELS)}
     lines: list[str] = []
 
     for shape in annotation.get("shapes", []):
@@ -117,8 +125,8 @@ def ensure_directory(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def write_data_yaml(output_dir: Path) -> None:
-    names = "\n".join(f"  {idx}: {name}" for idx, name in enumerate(DEFECT_LABELS))
+def write_data_yaml(output_dir: Path, class_names: tuple[str, ...] = DEFECT_LABELS) -> None:
+    names = "\n".join(f"  {idx}: {name}" for idx, name in enumerate(class_names))
     content = (
         f"path: {output_dir.as_posix()}\n"
         "train: images/train\n"
@@ -129,7 +137,7 @@ def write_data_yaml(output_dir: Path) -> None:
     (output_dir / "data.yaml").write_text(content, encoding="utf-8")
 
 
-def convert_split(split_name: str, args: argparse.Namespace) -> None:
+def convert_split(split_name: str, args: argparse.Namespace, class_to_id: dict[str, int] | None = None) -> None:
     image_out = args.output_dir / "images" / split_name
     label_out = args.output_dir / "labels" / split_name
     ensure_directory(args.output_dir / "images")
@@ -152,17 +160,22 @@ def convert_split(split_name: str, args: argparse.Namespace) -> None:
             continue
 
         link_or_copy_image(image_path, image_out / image_path.name, args.copy_images)
-        (label_out / f"{basename}.txt").write_text("\n".join(label_lines(annotation, json_path)) + "\n", encoding="utf-8")
+        lines = label_lines(annotation, json_path, class_to_id)
+        (label_out / f"{basename}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def main() -> None:
     args = parse_args()
+    class_names = DEFECT_LABELS + ((PIPE_CLASS_NAME,) if args.include_pipe else ())
+    class_to_id = {name: idx for idx, name in enumerate(DEFECT_LABELS)}
+    if args.include_pipe:
+        class_to_id[PIPE_LABELME_LABEL] = 3
     for split_name in SPLITS:
         split_path = args.split_dir / f"{split_name}.txt"
         if not split_path.exists():
             raise FileNotFoundError(f"Missing split file: {split_path}")
-        convert_split(split_name, args)
-    write_data_yaml(args.output_dir)
+        convert_split(split_name, args, class_to_id)
+    write_data_yaml(args.output_dir, class_names)
 
 
 if __name__ == "__main__":
