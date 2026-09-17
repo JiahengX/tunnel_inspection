@@ -10,7 +10,7 @@ exist_ok: true
 
 train:
   epochs: 100
-  batch: 32
+  batch: 16
   imgsz: 1760
   device: cuda:0
   workers: 12
