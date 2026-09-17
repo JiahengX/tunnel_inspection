@@ -41,6 +41,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--badcase-dir", type=Path, default=None)
     parser.add_argument("--badcase-conf", type=float, default=None)
     parser.add_argument("--match-iou", type=float, default=0.5)
+    parser.add_argument(
+        "--pipe-confusion-only",
+        action="store_true",
+        help="Only report Pipe GT to Water stain prediction confusion after pipeline box merge.",
+    )
     return parser.parse_args()
 
 
@@ -64,6 +69,19 @@ def main() -> None:
         if args.merge_box_iou is not None
         else float(merge_config.get("iou_threshold", 0.85))
     )
+    if args.pipe_confusion_only:
+        evaluator.diagnose_pipe_to_water_stain_pipeline(
+            data=args.data,
+            split=args.split,
+            confidence=confidence,
+            nms_iou=nms_iou,
+            match_iou=args.match_iou,
+            image_size=image_size,
+            device=device,
+            containment_threshold=containment_threshold,
+            merge_iou_threshold=merge_iou_threshold,
+        )
+        return
     overrides = {
         key: value
         for key, value in {

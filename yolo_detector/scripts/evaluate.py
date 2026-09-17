@@ -32,12 +32,29 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--badcase-dir", type=Path, default=None)
     parser.add_argument("--badcase-conf", type=float, default=0.02)
     parser.add_argument("--match-iou", type=float, default=0.5)
+    parser.add_argument(
+        "--pipe-confusion-only",
+        action="store_true",
+        help="Only report Pipe GT to Water stain prediction confusion.",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
     evaluator = YOLOEvaluator(args.config, model_path=args.model)
+    predict_cfg = evaluator.config.get("predict", {})
+    if args.pipe_confusion_only:
+        evaluator.diagnose_pipe_to_water_stain(
+            data=args.data,
+            split=args.split,
+            confidence=args.conf if args.conf is not None else float(predict_cfg.get("conf", 0.25)),
+            nms_iou=args.iou if args.iou is not None else float(predict_cfg.get("iou", 0.7)),
+            match_iou=args.match_iou,
+            image_size=args.imgsz if args.imgsz is not None else int(predict_cfg.get("imgsz", 1024)),
+            device=args.device if args.device is not None else str(predict_cfg.get("device", "cuda:0")),
+        )
+        return
     overrides = {
         key: value
         for key, value in {
@@ -57,7 +74,6 @@ def main() -> None:
 
     save_dir = getattr(results, "save_dir", None)
     badcase_dir = args.badcase_dir or (Path(save_dir) / "badcases" if save_dir else Path("yolo_detector/outputs/eval/badcases"))
-    predict_cfg = evaluator.config.get("predict", {})
     evaluator.export_badcases(
         output_dir=badcase_dir,
         data=args.data,

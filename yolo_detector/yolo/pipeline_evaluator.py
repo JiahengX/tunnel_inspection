@@ -141,6 +141,33 @@ class PipelineYOLOEvaluator(YOLOEvaluator):
             **predict_cfg,
         )
 
+    def diagnose_pipe_to_water_stain_pipeline(
+        self,
+        data: str | Path,
+        split: str = "test",
+        confidence: float = 0.01,
+        nms_iou: float = 0.5,
+        match_iou: float = 0.5,
+        image_size: int = 1760,
+        device: str = "cuda:0",
+        containment_threshold: float = 0.95,
+        merge_iou_threshold: float = 0.85,
+    ) -> dict[str, Any]:
+        return self.diagnose_pipe_to_water_stain(
+            data=data,
+            split=split,
+            confidence=confidence,
+            nms_iou=nms_iou,
+            match_iou=match_iou,
+            image_size=image_size,
+            device=device,
+            prediction_postprocess=lambda predictions: merge_pipeline_boxes(
+                predictions,
+                containment_threshold=containment_threshold,
+                iou_threshold=merge_iou_threshold,
+            ),
+        )
+
     def export_pipeline_badcases(
         self,
         output_dir: str | Path,

@@ -5,13 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import yaml
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 ROOT = Path(__file__).resolve().parents[2]
+WATER_STAIN_CLASS_ID = 2
+PIPE_CLASS_ID = 3
 
 
 def load_yaml(path: str | Path) -> dict[str, Any]:
@@ -51,6 +53,35 @@ def match_predictions(
     for prediction_index, prediction in enumerate(predictions):
         for gt_index, gt_box in enumerate(ground_truth):
             if prediction.class_id != gt_box.class_id:
+                continue
+            iou = box_iou(prediction, gt_box)
+            if iou >= match_iou:
+                candidates.append((iou, prediction_index, gt_index))
+
+    matched_predictions: set[int] = set()
+    matched_ground_truth: set[int] = set()
+    for _iou, prediction_index, gt_index in sorted(candidates, reverse=True):
+        if prediction_index in matched_predictions or gt_index in matched_ground_truth:
+            continue
+        matched_predictions.add(prediction_index)
+        matched_ground_truth.add(gt_index)
+    return matched_predictions, matched_ground_truth
+
+
+def match_class_pair(
+    predictions: list[EvalBox],
+    ground_truth: list[EvalBox],
+    prediction_class_id: int,
+    ground_truth_class_id: int,
+    match_iou: float,
+) -> tuple[set[int], set[int]]:
+    """Return one-to-one matches between one predicted class and one GT class."""
+    candidates: list[tuple[float, int, int]] = []
+    for prediction_index, prediction in enumerate(predictions):
+        if prediction.class_id != prediction_class_id:
+            continue
+        for gt_index, gt_box in enumerate(ground_truth):
+            if gt_box.class_id != ground_truth_class_id:
                 continue
             iou = box_iou(prediction, gt_box)
             if iou >= match_iou:
@@ -226,6 +257,86 @@ class YOLOEvaluator:
         predict_cfg.pop("min_box_size", None)
         predict_cfg.update(overrides)
         return self.model.val(data=str(self.data_path(data)), split=split, **predict_cfg)
+
+    def diagnose_pipe_to_water_stain(
+        self,
+        data: str | Path,
+        split: str = "test",
+        confidence: float = 0.01,
+        nms_iou: float = 0.5,
+        match_iou: float = 0.5,
+        image_size: int = 1760,
+        device: str = "cuda:0",
+        prediction_postprocess: Callable[[list[EvalBox]], list[EvalBox]] | None = None,
+    ) -> dict[str, Any]:
+        """Measure one-to-one Pipe GT to Water stain prediction confusion."""
+        import cv2
+
+        if not 0.0 <= match_iou <= 1.0:
+            raise ValueError("match_iou must be between 0 and 1")
+
+        data_path = self.data_path(data)
+        image_paths, _class_names = _dataset_split(data_path, split)
+        pipe_gt_count = 0
+        pipe_to_water_stain_count = 0
+        pipe_tp = 0
+
+        for image_path in image_paths:
+            image = cv2.imread(str(image_path))
+            if image is None:
+                raise OSError(f"Failed to read evaluation image: {image_path}")
+            image_height, image_width = image.shape[:2]
+            ground_truth = _read_ground_truth(_label_path(image_path), image_width, image_height)
+            pipe_ground_truth = [box for box in ground_truth if box.class_id == PIPE_CLASS_ID]
+            pipe_gt_count += len(pipe_ground_truth)
+
+            results = self.model.predict(
+                source=str(image_path),
+                conf=confidence,
+                iou=nms_iou,
+                imgsz=image_size,
+                device=device,
+                verbose=False,
+            )
+            predictions = _prediction_boxes(results[0]) if results else []
+            if prediction_postprocess is not None:
+                predictions = prediction_postprocess(predictions)
+
+            _water_predictions, confused_pipe_gt = match_class_pair(
+                predictions,
+                pipe_ground_truth,
+                prediction_class_id=WATER_STAIN_CLASS_ID,
+                ground_truth_class_id=PIPE_CLASS_ID,
+                match_iou=match_iou,
+            )
+            pipe_to_water_stain_count += len(confused_pipe_gt)
+
+            _pipe_predictions, matched_pipe_gt = match_class_pair(
+                predictions,
+                pipe_ground_truth,
+                prediction_class_id=PIPE_CLASS_ID,
+                ground_truth_class_id=PIPE_CLASS_ID,
+                match_iou=match_iou,
+            )
+            pipe_tp += len(matched_pipe_gt)
+
+        report = {
+            "data": str(data_path),
+            "split": split,
+            "confidence": confidence,
+            "nms_iou": nms_iou,
+            "match_iou": match_iou,
+            "images_evaluated": len(image_paths),
+            "pipe_gt_count": pipe_gt_count,
+            "pipe_to_water_stain_count": pipe_to_water_stain_count,
+            "pipe_to_water_stain_rate": (
+                pipe_to_water_stain_count / pipe_gt_count if pipe_gt_count else 0.0
+            ),
+            "pipe_tp": pipe_tp,
+            "pipe_recall": pipe_tp / pipe_gt_count if pipe_gt_count else 0.0,
+        }
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return report
 
     def export_badcases(
         self,
