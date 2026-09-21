@@ -13,6 +13,7 @@ from typing import Any
 
 import yaml
 
+from yolo_detector.models.registry import register_custom_modules
 from yolo_detector.sampling.weighted_sampler import install_weighted_sampler_patch
 
 
@@ -114,6 +115,7 @@ class YOLOTrainer:
     def __init__(self, config_path: str | Path = DEFAULT_CONFIG) -> None:
         from ultralytics import YOLO
 
+        register_custom_modules()
         self.config_path = resolve_project_path(config_path).resolve()
         self.config = load_yaml(self.config_path)
         model_path = resolve_project_path(self.config["model"]).resolve()

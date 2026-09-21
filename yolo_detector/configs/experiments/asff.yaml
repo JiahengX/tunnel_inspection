@@ -1,0 +1,19 @@
+schema_version: 1
+experiment: asff
+
+model: yolo_detector/configs/models/yolo26_asff.yaml
+data: data/derived/yolo/augmented_4_nopipe/data.yaml
+
+project: outputs/yolo/runs
+name: e3_asff_960
+exist_ok: true
+
+train:
+  epochs: 100
+  batch: 16
+  imgsz: 960
+  device: cuda:0
+  workers: 12
+  pretrained: checkpoints/weights/yolo26n.pt
+  use_weighted_sampler: false
+  weighted_sampler_reference_data: data/derived/yolo/original
