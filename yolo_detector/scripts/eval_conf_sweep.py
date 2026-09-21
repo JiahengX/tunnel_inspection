@@ -25,7 +25,8 @@ from yolo_detector.yolo.evaluator import YOLOEvaluator  # noqa: E402
 
 
 DATA_PATH = Path("data/derived/yolo/augmented_4_nopipe/data.yaml")
-DEFAULT_OUTPUT_DIR = Path("outputs/yolo/eval/sweep")
+DEFAULT_OUTPUT_ROOT = Path("outputs/yolo/eval/sweep")
+DEFAULT_SWEEP_NAME = "conf_sweep_960"
 DEFAULT_MODELS_ROOT = Path("outputs/yolo/runs")
 DEFAULT_E0_MODEL = Path("e0_baseline_reproduced-960/weights/best.pt")
 DEFAULT_E2_MODEL = Path("e2_p2-960/weights/best.pt")
@@ -57,7 +58,8 @@ CSV_FIELDS = (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument("--name", default=DEFAULT_SWEEP_NAME)
     parser.add_argument("--models-root", type=Path, default=DEFAULT_MODELS_ROOT)
     parser.add_argument(
         "--e0-model",
@@ -165,7 +167,7 @@ def plot_metric(
 
 def main() -> None:
     args = parse_args()
-    output_dir = resolve_path(args.output_dir)
+    output_dir = resolve_path(args.output_root) / args.name
     output_dir.mkdir(parents=True, exist_ok=True)
     data_path = resolve_path(DATA_PATH)
     models_root = resolve_path(args.models_root)
