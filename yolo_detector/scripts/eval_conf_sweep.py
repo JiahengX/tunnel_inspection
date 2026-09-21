@@ -28,8 +28,6 @@ DATA_PATH = Path("data/derived/yolo/augmented_4_nopipe/data.yaml")
 DEFAULT_OUTPUT_ROOT = Path("outputs/yolo/eval/sweep")
 DEFAULT_SWEEP_NAME = "conf_sweep_960"
 DEFAULT_MODELS_ROOT = Path("outputs/yolo/runs")
-DEFAULT_E0_MODEL = Path("e0_baseline_reproduced-960/weights/best.pt")
-DEFAULT_E2_MODEL = Path("e2_p2-960/weights/best.pt")
 CONFIDENCE_THRESHOLDS = (0.01, 0.03, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50)
 CLASS_NAMES = ("Crack", "Spalling", "Water stain")
 SPLIT = "val"
@@ -62,17 +60,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--name", default=DEFAULT_SWEEP_NAME)
     parser.add_argument("--models-root", type=Path, default=DEFAULT_MODELS_ROOT)
     parser.add_argument(
-        "--e0-model",
+        "--model-a",
         type=Path,
-        default=DEFAULT_E0_MODEL,
-        help="E0 weights, as an absolute path or a path relative to --models-root.",
+        required=True,
+        help="First model weights, absolute or relative to --models-root.",
     )
     parser.add_argument(
-        "--e2-model",
+        "--model-b",
         type=Path,
-        default=DEFAULT_E2_MODEL,
-        help="E2 weights, as an absolute path or a path relative to --models-root.",
+        required=True,
+        help="Second model weights, absolute or relative to --models-root.",
     )
+    parser.add_argument("--label-a", required=True)
+    parser.add_argument("--label-b", required=True)
     return parser.parse_args()
 
 
@@ -167,19 +167,21 @@ def plot_metric(
 
 def main() -> None:
     args = parse_args()
+    if args.label_a == args.label_b:
+        raise ValueError("--label-a and --label-b must be different")
     output_dir = resolve_path(args.output_root) / args.name
     output_dir.mkdir(parents=True, exist_ok=True)
     data_path = resolve_path(DATA_PATH)
     models_root = resolve_path(args.models_root)
     models = {
-        "E0 Baseline": resolve_path(args.e0_model, models_root),
-        "E2 P2": resolve_path(args.e2_model, models_root),
+        args.label_a: resolve_path(args.model_a, models_root),
+        args.label_b: resolve_path(args.model_b, models_root),
     }
     rows: list[dict[str, Any]] = []
 
-    for model_name, model_path in models.items():
+    for model_index, (model_name, model_path) in enumerate(models.items(), start=1):
         evaluator = YOLOEvaluator(model_path=model_path)
-        model_slug = "e0_baseline" if model_name == "E0 Baseline" else "e2_p2"
+        model_slug = f"model_{model_index}"
         for confidence in CONFIDENCE_THRESHOLDS:
             run_name = f"{model_slug}_conf_{confidence:.2f}".replace(".", "p")
             results = evaluator.evaluate(
