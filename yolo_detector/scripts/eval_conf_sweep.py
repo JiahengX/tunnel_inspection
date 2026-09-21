@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import sys
 from pathlib import Path
@@ -24,11 +25,10 @@ from yolo_detector.yolo.evaluator import YOLOEvaluator  # noqa: E402
 
 
 DATA_PATH = Path("data/derived/yolo/augmented_4_nopipe/data.yaml")
-OUTPUT_DIR = Path("outputs/yolo/eval/conf_sweep_960")
-MODELS = {
-    "E0 Baseline": Path("outputs/yolo/runs/e0_baseline_reproduced-960/weights/best.pt"),
-    "E2 P2": Path("outputs/yolo/runs/e2_p2_960/weights/best.pt"),
-}
+DEFAULT_OUTPUT_DIR = Path("outputs/yolo/eval/sweep")
+DEFAULT_MODELS_ROOT = Path("outputs/yolo/runs")
+DEFAULT_E0_MODEL = Path("e0_baseline_reproduced-960/weights/best.pt")
+DEFAULT_E2_MODEL = Path("e2_p2-960/weights/best.pt")
 CONFIDENCE_THRESHOLDS = (0.01, 0.03, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50)
 CLASS_NAMES = ("Crack", "Spalling", "Water stain")
 SPLIT = "val"
@@ -53,6 +53,29 @@ CSV_FIELDS = (
     "water_stain_recall",
     "background_fp_count",
 )
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--models-root", type=Path, default=DEFAULT_MODELS_ROOT)
+    parser.add_argument(
+        "--e0-model",
+        type=Path,
+        default=DEFAULT_E0_MODEL,
+        help="E0 weights, as an absolute path or a path relative to --models-root.",
+    )
+    parser.add_argument(
+        "--e2-model",
+        type=Path,
+        default=DEFAULT_E2_MODEL,
+        help="E2 weights, as an absolute path or a path relative to --models-root.",
+    )
+    return parser.parse_args()
+
+
+def resolve_path(path: Path, base: Path = PROJECT_ROOT) -> Path:
+    return path.expanduser().resolve() if path.is_absolute() else (base / path).resolve()
 
 
 def _safe_ratio(numerator: float, denominator: float) -> float:
@@ -115,12 +138,13 @@ def write_metrics(rows: list[dict[str, Any]], output_path: Path) -> None:
 
 def plot_metric(
     rows: list[dict[str, Any]],
+    model_names: tuple[str, ...],
     metric: str,
     ylabel: str,
     output_path: Path,
 ) -> None:
     figure, axis = plt.subplots(figsize=(8, 5))
-    for model_name in MODELS:
+    for model_name in model_names:
         model_rows = [row for row in rows if row["model"] == model_name]
         axis.plot(
             [row["conf"] for row in model_rows],
@@ -140,13 +164,19 @@ def plot_metric(
 
 
 def main() -> None:
-    output_dir = (PROJECT_ROOT / OUTPUT_DIR).resolve()
+    args = parse_args()
+    output_dir = resolve_path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    data_path = (PROJECT_ROOT / DATA_PATH).resolve()
+    data_path = resolve_path(DATA_PATH)
+    models_root = resolve_path(args.models_root)
+    models = {
+        "E0 Baseline": resolve_path(args.e0_model, models_root),
+        "E2 P2": resolve_path(args.e2_model, models_root),
+    }
     rows: list[dict[str, Any]] = []
 
-    for model_name, relative_model_path in MODELS.items():
-        evaluator = YOLOEvaluator(model_path=relative_model_path)
+    for model_name, model_path in models.items():
+        evaluator = YOLOEvaluator(model_path=model_path)
         model_slug = "e0_baseline" if model_name == "E0 Baseline" else "e2_p2"
         for confidence in CONFIDENCE_THRESHOLDS:
             run_name = f"{model_slug}_conf_{confidence:.2f}".replace(".", "p")
@@ -165,7 +195,7 @@ def main() -> None:
             )
             row: dict[str, Any] = {
                 "model": model_name,
-                "model_path": str((PROJECT_ROOT / relative_model_path).resolve()),
+                "model_path": str(model_path),
                 "conf": confidence,
             }
             row.update(metrics_from_results(results))
@@ -184,9 +214,10 @@ def main() -> None:
         ("background_fp_count", "Background false positives", "background_fp_vs_conf.png"),
         ("crack_recall", "Crack recall", "crack_recall_vs_conf.png"),
         ("spalling_recall", "Spalling recall", "spalling_recall_vs_conf.png"),
+        ("water_stain_recall", "Water stain recall", "water_stain_recall_vs_conf.png"),
     )
     for metric, ylabel, filename in plots:
-        plot_metric(rows, metric, ylabel, output_dir / filename)
+        plot_metric(rows, tuple(models), metric, ylabel, output_dir / filename)
 
     print(f"Confidence sweep results saved to: {output_dir}")
 
