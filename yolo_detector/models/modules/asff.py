@@ -1,4 +1,4 @@
-"""Adaptive Spatial Feature Fusion for three detection scales."""
+"""Adaptive Spatial Feature Fusion for multiple detection scales."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ class ConvBNAct(nn.Sequential):
 
 
 class ASFF(nn.Module):
-    """Align three feature maps and fuse them with per-pixel softmax weights."""
+    """Align feature maps and fuse them with per-pixel softmax weights."""
 
     def __init__(
         self,
@@ -32,10 +32,12 @@ class ASFF(nn.Module):
         compression_channels: int = 8,
     ) -> None:
         super().__init__()
-        if len(in_channels) != 3:
-            raise ValueError(f"ASFF expects exactly three input scales, got {len(in_channels)}")
-        if target_index not in range(3):
-            raise ValueError(f"target_index must be 0, 1, or 2, got {target_index}")
+        if len(in_channels) < 2:
+            raise ValueError(f"ASFF expects at least two input scales, got {len(in_channels)}")
+        if target_index not in range(len(in_channels)):
+            raise ValueError(
+                f"target_index must be in [0, {len(in_channels) - 1}], got {target_index}"
+            )
 
         self.in_channels = tuple(int(channels) for channels in in_channels)
         self.out_channels = int(out_channels)
@@ -54,7 +56,7 @@ class ASFF(nn.Module):
 
     def forward(self, inputs: list[Tensor]) -> Tensor:
         if len(inputs) != len(self.in_channels):
-            raise ValueError(f"ASFF expects three tensors, got {len(inputs)}")
+            raise ValueError(f"ASFF expects {len(self.in_channels)} tensors, got {len(inputs)}")
 
         target_size = inputs[self.target_index].shape[-2:]
         aligned: list[Tensor] = []
@@ -78,7 +80,7 @@ class ASFF(nn.Module):
 
 
 class ASFFDetect(Detect):
-    """Preserve the standard Detect head while fusing its P3/P4/P5 inputs with ASFF."""
+    """Preserve the Detect head while fusing all of its scale inputs with ASFF."""
 
     def __init__(
         self,
@@ -87,8 +89,8 @@ class ASFFDetect(Detect):
         end2end: bool = True,
         ch: tuple[int, ...] = (),
     ) -> None:
-        if len(ch) != 3:
-            raise ValueError(f"ASFFDetect expects P3/P4/P5 channels, got {len(ch)} scales")
+        if len(ch) not in {3, 4}:
+            raise ValueError(f"ASFFDetect expects three or four scales, got {len(ch)}")
         super().__init__(nc=nc, reg_max=reg_max, end2end=end2end, ch=ch)
         self.asff = nn.ModuleList(
             ASFF(ch, out_channels=channels, target_index=index)
