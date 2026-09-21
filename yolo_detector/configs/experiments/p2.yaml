@@ -11,7 +11,7 @@ exist_ok: true
 train:
   epochs: 100
   batch: 16
-  imgsz: 1760
+  imgsz: 960
   device: cuda:0
   workers: 12
   pretrained: checkpoints/weights/yolo26n.pt

@@ -9,7 +9,7 @@ from typing import Any
 def register_custom_modules() -> None:
     """Teach Ultralytics' YAML parser how to construct project-local ASFF layers."""
     from ultralytics.nn import tasks
-    from yolo_detector.models.modules.asff import ASFFDetect
+    from yolo_detector.models.modules.asff import ASFFBypassDetect, ASFFDetect
 
     if getattr(tasks.parse_model, "_tunnel_inspection_custom", False):
         return
@@ -23,18 +23,25 @@ def register_custom_modules() -> None:
         verbose: bool = True,
     ):
         parsed_config = deepcopy(d)
-        has_asff_detect = False
+        custom_detect = None
+        custom_detect_modules = {
+            "ASFFDetect": ASFFDetect,
+            "ASFFBypassDetect": ASFFBypassDetect,
+        }
         for layer in parsed_config.get("backbone", []) + parsed_config.get("head", []):
-            if layer[2] == "ASFFDetect":
+            if layer[2] in custom_detect_modules:
+                module = custom_detect_modules[layer[2]]
+                if custom_detect is not None and custom_detect is not module:
+                    raise ValueError("A model cannot mix different custom Detect modules")
                 layer[2] = "Detect"
-                has_asff_detect = True
+                custom_detect = module
 
-        if not has_asff_detect:
+        if custom_detect is None:
             return original_parse_model(parsed_config, ch, verbose)
 
         # Reuse Detect's native parser branch so nc, reg_max, end2end, and the
-        # scaled P3/P4/P5 channel list are forwarded without copying parse_model.
-        tasks.Detect = ASFFDetect
+        # scaled input channel list are forwarded without copying parse_model.
+        tasks.Detect = custom_detect
         try:
             return original_parse_model(parsed_config, ch, verbose)
         finally:
@@ -42,4 +49,5 @@ def register_custom_modules() -> None:
 
     parse_model_with_asff._tunnel_inspection_custom = True  # type: ignore[attr-defined]
     tasks.ASFFDetect = ASFFDetect
+    tasks.ASFFBypassDetect = ASFFBypassDetect
     tasks.parse_model = parse_model_with_asff

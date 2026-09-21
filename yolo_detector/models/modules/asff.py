@@ -100,3 +100,30 @@ class ASFFDetect(Detect):
     def forward(self, inputs: list[Tensor]):
         fused = [fusion(inputs) for fusion in self.asff]
         return super().forward(fused)
+
+
+class ASFFBypassDetect(Detect):
+    """Bypass P2 and fuse only P3/P4/P5 before four-scale detection."""
+
+    def __init__(
+        self,
+        nc: int = 80,
+        reg_max: int = 1,
+        end2end: bool = True,
+        ch: tuple[int, ...] = (),
+    ) -> None:
+        if len(ch) != 4:
+            raise ValueError(f"ASFFBypassDetect expects P2/P3/P4/P5, got {len(ch)} scales")
+        super().__init__(nc=nc, reg_max=reg_max, end2end=end2end, ch=ch)
+        asff_channels = ch[1:]
+        self.asff = nn.ModuleList(
+            ASFF(asff_channels, out_channels=channels, target_index=index)
+            for index, channels in enumerate(asff_channels)
+        )
+
+    def forward(self, inputs: list[Tensor]):
+        if len(inputs) != 4:
+            raise ValueError(f"ASFFBypassDetect expects four tensors, got {len(inputs)}")
+        asff_inputs = inputs[1:]
+        fused = [inputs[0], *(fusion(asff_inputs) for fusion in self.asff)]
+        return super().forward(fused)
