@@ -14,12 +14,12 @@ def test_default_config_uses_the_baseline_experiment() -> None:
     config = trainer_module.load_yaml(trainer_module.DEFAULT_CONFIG)
 
     assert config["model"] == "checkpoints/weights/yolo26n.pt"
-    assert config["data"] == "data/derived/yolo/augmented_4_nopipe/data.yaml"
+    assert config["data"] == "data/derived/yolo/augmented/data.yaml"
     assert config["name"] == "e0_baseline_reproduced"
     assert config["train"] == {
         "epochs": 100,
         "batch": 16,
-        "imgsz": 1760,
+        "imgsz": 960,
         "device": "cuda:0",
         "workers": 12,
         "use_weighted_sampler": False,

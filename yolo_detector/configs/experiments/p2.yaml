@@ -2,7 +2,7 @@ schema_version: 1
 experiment: p2
 
 model: yolo_detector/configs/models/yolo26_p2.yaml
-data: data/derived/yolo/augmented_4_nopipe/data.yaml
+data: data/derived/yolo/augmented/data.yaml
 
 project: outputs/yolo/runs
 name: e2_p2

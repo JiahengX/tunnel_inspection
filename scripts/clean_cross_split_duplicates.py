@@ -87,18 +87,18 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=Path("outputs/dataset_stats_9/exact_duplicate_groups.csv"),
     )
-    parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
-    parser.add_argument("--split_dir", type=Path, default=Path("data/splits_9"))
+    parser.add_argument("--data_dir", type=Path, default=Path("data/archive/original_data"))
+    parser.add_argument("--split_dir", type=Path, default=Path("data/archive/splits_9"))
     parser.add_argument(
         "--output_data_dir",
         type=Path,
-        default=Path("data/original_data_9b"),
+        default=Path("data/derived/dedup/data"),
         help="Independent dataset containing one image and merged JSON per exact group.",
     )
     parser.add_argument(
         "--output_split_dir",
         type=Path,
-        default=Path("data/splits_9b"),
+        default=Path("data/derived/dedup/splits"),
     )
     parser.add_argument(
         "--log_csv",

@@ -10,14 +10,16 @@ E2 在 YOLO26n 的 P3/P4/P5 检测基础上增加 P2 高分辨率分支，以改
 
 ## 2. 训练配置
 
-E0 Baseline 使用 `yolo_detector/configs/experiments/baseline.yaml`，默认输入尺寸为 1760，运行目录为 `outputs/yolo/runs/e0_baseline_reproduced`。
+E0 Baseline 使用 `yolo_detector/configs/experiments/baseline.yaml`，默认输入尺寸为 960，运行目录为 `outputs/yolo/runs/e0_baseline_reproduced`。
 
 E2 P2 的配置如下。
 
 - 实验配置为 `yolo_detector/configs/experiments/p2.yaml`。
 - 模型结构为 `yolo_detector/configs/models/yolo26_p2.yaml`。
-- 训练使用 `data/derived/yolo/augmented_4_nopipe/data.yaml` 和预训练权重 `checkpoints/weights/yolo26n.pt`。
+- 训练使用 `data/derived/yolo/augmented/data.yaml` 和预训练权重 `checkpoints/weights/yolo26n.pt`。
 - 默认训练 100 轮，batch size 为 16，输入尺寸为 960，运行目录为 `outputs/yolo/runs/e2_p2`。
+
+两个实验共用三分类增强数据。生成流程从 `data/current/data` 读取原始标注，按 `data/current/splits` 中的固定划分转换，再仅对训练集增强。生成命令见 [YOLO Detector](../../yolo_detector/README.md#prepare-the-dataset)。
 
 从仓库根目录启动训练：
 
@@ -33,7 +35,7 @@ python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments
 ```bash
 python yolo_detector/scripts/evaluate.py \
   --model outputs/yolo/runs/e2_p2/weights/best.pt \
-  --data data/derived/yolo/augmented_4_nopipe/data.yaml
+  --data data/derived/yolo/augmented/data.yaml
 ```
 
 ## 4. 实验元数据与可复现性

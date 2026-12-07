@@ -35,8 +35,8 @@ class ImageRecord:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Create 9-subgroup stratified dataset splits.")
-    parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
-    parser.add_argument("--output_split_dir", type=Path, default=Path("data/spits_9"))
+    parser.add_argument("--data_dir", type=Path, default=Path("data/archive/original_data"))
+    parser.add_argument("--output_split_dir", type=Path, default=Path("data/derived/sam/splits_9"))
     parser.add_argument("--output_stats_dir", type=Path, default=Path("outputs/dataset_stats_9"))
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--train_ratio", type=float, default=0.8)

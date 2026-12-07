@@ -24,7 +24,7 @@ checkpoints/sam_vit_b_01ec64.pth
 
 当前数据格式为 Labelme：
 
-data/original_data/
+data/archive/original_data/
 ├── H1_0.jpg
 ├── H1_0.json
 ├── H1_1.jpg
@@ -100,7 +100,7 @@ scripts/
 
 ## 5.1 输入
 
-data/original_data/
+data/archive/original_data/
 
 读取：
 
@@ -199,7 +199,7 @@ lightweight greedy stratified split
 
 ## 5.6 输出
 
-data/splits/
+data/derived/sam/splits/
 ├── train.txt
 ├── val.txt
 └── test.txt
@@ -219,10 +219,10 @@ H1_7
 支持：
 
 --data_dir  
-默认：data/original_data
+默认：data/archive/original_data
 
 --output_split_dir  
-默认：data/splits
+默认：data/derived/sam/splits
 
 --output_stats_dir  
 默认：outputs/dataset_stats
@@ -270,7 +270,7 @@ train / val / test 中指定的一批图片。
 
 例如：
 
-data/splits/val.txt
+data/archive/splits/val.txt
 
 ---
 
@@ -500,7 +500,7 @@ image_name_inst{instance_id}_{class_name}_iou{iou:.3f}.png
 支持：
 
 --data_dir  
-默认：data/original_data
+默认：data/archive/original_data
 
 --split_file  
 train.txt / val.txt / test.txt
@@ -540,7 +540,9 @@ Codex 不运行实验。
 
 ## Step 1. 数据准备
 
-python sam_defect/scripts/prepare_dataset.py --data_dir data/original_data --seed 42
+python sam_defect/scripts/prepare_dataset.py --data_dir data/archive/original_data --seed 42
+
+重新生成的划分写入 `data/derived/sam/splits`。下文的评估命令使用归档划分复现既有实验。
 
 输出：
 
@@ -554,7 +556,7 @@ python sam_defect/scripts/prepare_dataset.py --data_dir data/original_data --see
 
 ## Step 2. 在 val 上跑 SAM1 point baseline
 
-python sam_defect/scripts/eval_sam1.py --split_file data/splits/val.txt --prompt_type point --output_dir outputs/sam1_val_point --save_vis
+python sam_defect/scripts/eval_sam1.py --split_file data/archive/splits/val.txt --prompt_type point --output_dir outputs/sam1_val_point --save_vis
 
 目标：
 
@@ -565,7 +567,7 @@ python sam_defect/scripts/eval_sam1.py --split_file data/splits/val.txt --prompt
 
 ## Step 3. 在 val 上跑 SAM1 box baseline
 
-python sam_defect/scripts/eval_sam1.py --split_file data/splits/val.txt --prompt_type box --output_dir outputs/sam1_val_box --save_vis
+python sam_defect/scripts/eval_sam1.py --split_file data/archive/splits/val.txt --prompt_type box --output_dir outputs/sam1_val_box --save_vis
 
 目标：
 
@@ -598,11 +600,11 @@ test 不参与方法设计。
 
 Point:
 
-python sam_defect/scripts/eval_sam1.py --split_file data/splits/test.txt --prompt_type point --output_dir outputs/sam1_test_point
+python sam_defect/scripts/eval_sam1.py --split_file data/archive/splits/test.txt --prompt_type point --output_dir outputs/sam1_test_point
 
 Box:
 
-python sam_defect/scripts/eval_sam1.py --split_file data/splits/test.txt --prompt_type box --output_dir outputs/sam1_test_box
+python sam_defect/scripts/eval_sam1.py --split_file data/archive/splits/test.txt --prompt_type box --output_dir outputs/sam1_test_box
 
 目标：
 

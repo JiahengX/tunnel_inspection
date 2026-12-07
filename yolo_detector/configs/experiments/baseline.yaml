@@ -2,7 +2,7 @@ schema_version: 1
 experiment: baseline_reproduced
 
 model: checkpoints/weights/yolo26n.pt
-data: data/derived/yolo/augmented_4_nopipe/data.yaml
+data: data/derived/yolo/augmented/data.yaml
 
 project: outputs/yolo/runs
 name: e0_baseline_reproduced

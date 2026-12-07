@@ -3,6 +3,12 @@
 2. 标签类别不平衡，该方法可以让模型强行关注少数类别，用task=“Water stain”等
 3. 工程需求，实际需求时今天差裂缝，明天查漏水，只跑一个task更灵活省力
 
+## 数据与外部存储
+
+仓库根目录的 `data`、`outputs`、`checkpoints` 分别链接到 `../tunnel_storage/data`、`../tunnel_storage/outputs` 和 `../checkpoints`。当前原始图像与 LabelMe 标注位于 `data/current/data`，固定的数据划分位于 `data/current/splits`。历史数据和划分位于 `data/archive`。
+
+三分类数据生成命令见 [YOLO Detector](yolo_detector/README.md#prepare-the-dataset)。
+
 ## Inspection Agent CLI
 
 激活本地 Agent 环境并配置 DeepSeek：
@@ -16,7 +22,7 @@ export DEEPSEEK_API_KEY="your-key"
 
 ```bash
 python -m inspection_agent \
-  --image data/original_data_9b/H8_4.jpg \
+  --image data/current/data/H8_4.jpg \
   --prompt "检测这张图片并分析风险"
 ```
 

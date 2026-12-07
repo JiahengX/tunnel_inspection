@@ -2,21 +2,25 @@
 
 Independent YOLO detector module for tunnel defects.
 
-## Structure
+## Prepare the dataset
 
-```text
-yolo_detector/
-├── configs/
-│   ├── experiments/p2.yaml
-│   ├── experiments/baseline.yaml
-│   ├── models/yolo26_p2.yaml
-│   └── predict.yaml
-├── weights/
-├── datasets/
-├── yolo/
-├── scripts/
-└── outputs/
+Run from the repository root:
+
+```bash
+python yolo_detector/scripts/prepare_dataset.py
+python yolo_detector/scripts/prepare_augmented.py
+python yolo_detector/scripts/validate_augmented_dataset.py
 ```
+
+Conversion reads LabelMe annotations from `data/current/data` and the existing
+`train.txt`, `val.txt`, and `test.txt` from `data/current/splits`. It writes
+`data/derived/yolo/original` with class IDs 0 (Crack), 1 (Spalling), and 2
+(Water stain). Original images are linked by default.
+
+Augmentation writes `data/derived/yolo/augmented` and adds samples only to the
+training split. The defaults use seed 42, targets of 900 Crack and 700 Spalling
+instances, and zero mosaics. Training and evaluation use
+`data/derived/yolo/augmented/data.yaml` by default.
 
 ## Commands
 
@@ -36,8 +40,8 @@ Predict:
 ```bash
 python yolo_detector/scripts/predict.py \
   --model outputs/yolo/runs/e2_p2/weights/best.pt \
-  --input data/original_data \
-  --output_dir yolo_detector/outputs/results
+  --input data/current/data \
+  --output_dir outputs/yolo/predict
 ```
 
 Evaluate:
@@ -45,5 +49,5 @@ Evaluate:
 ```bash
 python yolo_detector/scripts/evaluate.py \
   --model outputs/yolo/runs/e2_p2/weights/best.pt \
-  --data data/derived/yolo/augmented_4_nopipe/data.yaml
+  --data data/derived/yolo/augmented/data.yaml
 ```

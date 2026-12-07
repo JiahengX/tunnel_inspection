@@ -20,13 +20,10 @@ from yolo_detector.augmentation.instance_crop import (
     write_boxes,
 )
 from yolo_detector.augmentation.minority_mosaic import make_mosaic
+from yolo_detector.dataset_config import CLASS_NAMES, SPLITS, read_class_names, write_data_yaml
 
 
-CLASS_NAMES = ("Crack", "Spalling", "Water stain")
-PIPE_CLASS_ID = 3
-PIPE_CLASS_NAME = "Pipe"
 TARGET_CLASS_IDS = (0, 1)
-SPLITS = ("train", "val", "test")
 
 
 def link_or_copy(src: Path, dst: Path, copy_images: bool) -> None:
@@ -48,14 +45,6 @@ def copy_original_dataset(input_dir: Path, output_dir: Path, copy_images: bool) 
             link_or_copy(image_path, output_dir / "images" / split / image_path.name, copy_images)
         for label_path in sorted((input_dir / "labels" / split).glob("*.txt")):
             shutil.copy2(label_path, output_dir / "labels" / split / label_path.name)
-
-
-def write_data_yaml(output_dir: Path, class_names: tuple[str, ...] = CLASS_NAMES) -> None:
-    names = "\n".join(f"  {idx}: {name}" for idx, name in enumerate(class_names))
-    (output_dir / "data.yaml").write_text(
-        f"path: {output_dir.as_posix()}\ntrain: images/train\nval: images/val\ntest: images/test\n\nnames:\n{names}\n",
-        encoding="utf-8",
-    )
 
 
 def build_augmented_dataset(
@@ -84,19 +73,16 @@ def build_augmented_dataset(
     mosaic_count: int = 0,
     copy_images: bool = False,
     seed: int = 42,
-    include_pipe: bool = False,
 ) -> None:
-    if input_dir.resolve() == output_dir.resolve():
-        raise ValueError("output_dir must be different from input_dir.")
+    if output_dir.resolve().is_relative_to(input_dir.resolve()):
+        raise ValueError("output_dir must be outside input_dir.")
 
+    read_class_names(input_dir)
     random.seed(seed)
     np.random.seed(seed)
     copy_original_dataset(input_dir, output_dir, copy_images)
 
-    # Sampling remains strictly limited to Crack and Spalling. Pipe boxes are
-    # carried with selected images but never become focus/target instances.
     instances = collect_instances(input_dir, "train", TARGET_CLASS_IDS)
-    ignored_decision_class_ids = (PIPE_CLASS_ID,) if include_pipe else ()
     targets = {0: crack_target, 1: spalling_target}
     counts = Counter(instance.box.class_id for instance in instances)
     by_class: dict[int, list] = {}
@@ -132,7 +118,6 @@ def build_augmented_dataset(
                     max_distractor_area_ratio,
                     max_water_stain_area_ratio,
                     max_distractor_to_focus_ratio,
-                    ignored_distractor_class_ids=ignored_decision_class_ids,
                 )
                 if crop_result is not None:
                     break
@@ -165,7 +150,6 @@ def build_augmented_dataset(
                 max_distractor_area_ratio,
                 max_water_stain_area_ratio,
                 max_distractor_to_focus_ratio,
-                ignored_class_ids=ignored_decision_class_ids,
             ):
                 failed += 1
                 continue
@@ -184,7 +168,6 @@ def build_augmented_dataset(
         cv2.imwrite(str(image_out / f"{name}.jpg"), mosaic)
         write_boxes(label_out / f"{name}.txt", boxes, mosaic.shape[1], mosaic.shape[0])
 
-    class_names = CLASS_NAMES + ((PIPE_CLASS_NAME,) if include_pipe else ())
-    write_data_yaml(output_dir, class_names)
+    write_data_yaml(output_dir)
     print(f"Original minority instances: Crack={counts[0]}, Spalling={counts[1]}")
     print(f"Augmented crops: success={success}, skipped={skipped}, failed={failed}")

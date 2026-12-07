@@ -197,8 +197,6 @@ sam1_origin/
 checkpoints/
 outputs/
 
-yolo_detector/datasets/
-
 pp_outputs/
 
 /data

@@ -12,6 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from yolo_detector.dataset_config import AUGMENTED_DATA_YAML
 from yolo_detector.yolo.evaluator import YOLOEvaluator
 
 
@@ -19,7 +20,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate YOLO tunnel defect detector.")
     parser.add_argument("--config", type=Path, default=Path("yolo_detector/configs/predict.yaml"))
     parser.add_argument("--model", type=Path, required=True, help="YOLO weights to evaluate.")
-    parser.add_argument("--data", type=Path, required=True, help="Dataset YAML to evaluate.")
+    parser.add_argument("--data", type=Path, default=AUGMENTED_DATA_YAML, help="Dataset YAML to evaluate.")
     parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--imgsz", type=int, default=None)
     parser.add_argument("--device", default=None)
@@ -32,11 +33,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--badcase-dir", type=Path, default=None)
     parser.add_argument("--badcase-conf", type=float, default=0.02)
     parser.add_argument("--match-iou", type=float, default=0.5)
-    parser.add_argument(
-        "--pipe-confusion-only",
-        action="store_true",
-        help="Only report Pipe GT to Water stain prediction confusion.",
-    )
     return parser.parse_args()
 
 
@@ -44,17 +40,6 @@ def main() -> None:
     args = parse_args()
     evaluator = YOLOEvaluator(args.config, model_path=args.model)
     predict_cfg = evaluator.config.get("predict", {})
-    if args.pipe_confusion_only:
-        evaluator.diagnose_pipe_to_water_stain(
-            data=args.data,
-            split=args.split,
-            confidence=args.conf if args.conf is not None else float(predict_cfg.get("conf", 0.25)),
-            nms_iou=args.iou if args.iou is not None else float(predict_cfg.get("iou", 0.7)),
-            match_iou=args.match_iou,
-            image_size=args.imgsz if args.imgsz is not None else int(predict_cfg.get("imgsz", 1024)),
-            device=args.device if args.device is not None else str(predict_cfg.get("device", "cuda:0")),
-        )
-        return
     overrides = {
         key: value
         for key, value in {

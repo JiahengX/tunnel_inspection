@@ -189,9 +189,9 @@ Output Upscaling
 
 使用已有划分：
 
-- /data/splits/train：训练
-- /data/splits/val：验证与当前阶段评估
-- /data/splits/test：暂时不使用，最终统一测试时再使用
+- `data/archive/splits/train.txt` 用于训练。
+- `data/archive/splits/val.txt` 用于验证与当前阶段评估。
+- `data/archive/splits/test.txt` 用于最终统一测试。
 
 当前阶段只在 val 上评估 Fine-Tuned SAM1，不使用 test 调参或汇报阶段性结果。
 

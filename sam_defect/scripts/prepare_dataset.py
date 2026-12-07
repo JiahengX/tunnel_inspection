@@ -29,8 +29,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Filter Labelme tunnel defect annotations and create stratified splits."
     )
-    parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
-    parser.add_argument("--output_split_dir", type=Path, default=Path("data/splits"))
+    parser.add_argument("--data_dir", type=Path, default=Path("data/archive/original_data"))
+    parser.add_argument("--output_split_dir", type=Path, default=Path("data/derived/sam/splits"))
     parser.add_argument("--output_stats_dir", type=Path, default=Path("outputs/dataset_stats"))
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--train_ratio", type=float, default=0.8)

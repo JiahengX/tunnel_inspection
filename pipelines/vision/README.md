@@ -15,7 +15,7 @@ python pipelines/vision/scripts/run_single.py --input path/to/image.jpg --output
 文件夹推理：
 
 ```bash
-python pipelines/vision/scripts/run_folder.py --input_dir data/original_data --split_file data/splits_9/val.txt --output_dir outputs/vision/sync
+python pipelines/vision/scripts/run_folder.py --input_dir data/current/data --split_file data/current/splits/val.txt --output_dir outputs/vision/sync
 ```
 
 默认配置在 `pipelines/vision/configs/pipeline.yaml`。

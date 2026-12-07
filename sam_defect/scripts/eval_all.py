@@ -63,8 +63,8 @@ FIELDNAMES = (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate fine-tuned SAM1 encoder + decoder.")
-    parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
-    parser.add_argument("--split_file", type=Path, default=Path("data/splits/val.txt"))
+    parser.add_argument("--data_dir", type=Path, default=Path("data/archive/original_data"))
+    parser.add_argument("--split_file", type=Path, default=Path("data/archive/splits/val.txt"))
     parser.add_argument("--sam_checkpoint", type=Path, default=Path("checkpoints/sam_vit_b_01ec64.pth"))
     parser.add_argument("--encoder_checkpoint", "--encoder", dest="encoder_checkpoint", type=Path, required=True)
     parser.add_argument(

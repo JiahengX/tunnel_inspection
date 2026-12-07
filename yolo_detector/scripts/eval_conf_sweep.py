@@ -21,15 +21,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from yolo_detector.dataset_config import AUGMENTED_DATA_YAML, CLASS_NAMES  # noqa: E402
 from yolo_detector.yolo.evaluator import YOLOEvaluator  # noqa: E402
 
 
-DATA_PATH = Path("data/derived/yolo/augmented_4_nopipe/data.yaml")
 DEFAULT_OUTPUT_ROOT = Path("outputs/yolo/eval/sweep")
 DEFAULT_SWEEP_NAME = "conf_sweep_960"
 DEFAULT_MODELS_ROOT = Path("outputs/yolo/runs")
 CONFIDENCE_THRESHOLDS = (0.01, 0.03, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50)
-CLASS_NAMES = ("Crack", "Spalling", "Water stain")
 SPLIT = "val"
 IMAGE_SIZE = 960
 NMS_IOU = 0.5
@@ -171,7 +170,7 @@ def main() -> None:
         raise ValueError("--label-a and --label-b must be different")
     output_dir = resolve_path(args.output_root) / args.name
     output_dir.mkdir(parents=True, exist_ok=True)
-    data_path = resolve_path(DATA_PATH)
+    data_path = resolve_path(AUGMENTED_DATA_YAML)
     models_root = resolve_path(args.models_root)
     models = {
         args.label_a: resolve_path(args.model_a, models_root),

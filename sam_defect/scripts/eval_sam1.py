@@ -42,7 +42,7 @@ def parse_bool(value: str) -> bool:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run SAM1 point/box baseline evaluation.")
-    parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
+    parser.add_argument("--data_dir", type=Path, default=Path("data/archive/original_data"))
     parser.add_argument("--split_file", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/sam_vit_b_01ec64.pth"))
     parser.add_argument("--model_type", default="vit_b")

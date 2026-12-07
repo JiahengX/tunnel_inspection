@@ -26,9 +26,9 @@ GROUPS = tuple(f"{size}_{label}" for label in CLASSES for size in SIZES)
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
-    parser.add_argument("--split_a", type=Path, default=Path("data/splits_9"))
-    parser.add_argument("--split_b", type=Path, default=Path("data/splits_9b"))
+    parser.add_argument("--data_dir", type=Path, default=Path("data/archive/original_data"))
+    parser.add_argument("--split_a", type=Path, default=Path("data/archive/splits_9"))
+    parser.add_argument("--split_b", type=Path, default=Path("data/archive/splits_9b"))
     parser.add_argument("--label_a", default="splits_9")
     parser.add_argument("--label_b", default="splits_9b")
     parser.add_argument(

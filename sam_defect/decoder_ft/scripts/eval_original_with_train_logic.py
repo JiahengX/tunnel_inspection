@@ -35,8 +35,8 @@ from sam_defect.decoder_ft.modules.utils import resolve_device, resolve_split_pa
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate original SAM1 with train-time logic.")
-    parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
-    parser.add_argument("--split_file", type=Path, default=Path("data/splits_9/val.txt"))
+    parser.add_argument("--data_dir", type=Path, default=Path("data/archive/original_data"))
+    parser.add_argument("--split_file", type=Path, default=Path("data/archive/splits_9/val.txt"))
     parser.add_argument("--sam_checkpoint", type=Path, default=Path("checkpoints/sam_vit_b_01ec64.pth"))
     parser.add_argument("--model_type", default="vit_b")
     parser.add_argument("--prompt_type", choices=("point", "box"), default="box")

@@ -13,6 +13,7 @@ from typing import Any
 
 import yaml
 
+from yolo_detector.dataset_config import ORIGINAL_DATASET_DIR
 from yolo_detector.sampling.weighted_sampler import install_weighted_sampler_patch
 
 
@@ -169,7 +170,7 @@ class YOLOTrainer:
     def train(self, **overrides: Any):
         train_cfg = dict(self.config.get("train", {}))
         use_weighted_sampler = bool(train_cfg.pop("use_weighted_sampler", False))
-        weighted_sampler_reference_data = train_cfg.pop("weighted_sampler_reference_data", "yolo_detector/datasets/original")
+        weighted_sampler_reference_data = train_cfg.pop("weighted_sampler_reference_data", str(ORIGINAL_DATASET_DIR))
         train_cfg.update(overrides)
         data_path = resolve_project_path(train_cfg.pop("data", self.config["data"])).resolve()
         project_path = resolve_project_path(self.config.get("project", "yolo_detector/outputs/runs")).resolve()

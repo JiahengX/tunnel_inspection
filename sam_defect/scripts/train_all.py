@@ -51,9 +51,9 @@ def parse_args() -> argparse.Namespace:
         help="Optional decoder adapter checkpoint used as initialization.",
     )
     parser.add_argument("--model_type", default="vit_b")
-    parser.add_argument("--data_dir", type=Path, default=Path("data/original_data"))
-    parser.add_argument("--train_dir", type=Path, default=Path("data/splits/train.txt"))
-    parser.add_argument("--val_dir", type=Path, default=Path("data/splits/val.txt"))
+    parser.add_argument("--data_dir", type=Path, default=Path("data/archive/original_data"))
+    parser.add_argument("--train_dir", type=Path, default=Path("data/archive/splits/train.txt"))
+    parser.add_argument("--val_dir", type=Path, default=Path("data/archive/splits/val.txt"))
     parser.add_argument("--output_dir", type=Path, required=True)
     parser.add_argument("--prompt_type", choices=("point", "box"), required=True)
     parser.add_argument("--adapter_position", choices=("mlp", "block_end"), default=None)

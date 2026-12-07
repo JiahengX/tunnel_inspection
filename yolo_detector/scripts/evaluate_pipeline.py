@@ -12,6 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from yolo_detector.dataset_config import AUGMENTED_DATA_YAML
 from yolo_detector.yolo.evaluator import load_yaml, resolve_project_path
 from yolo_detector.yolo.pipeline_evaluator import PipelineYOLOEvaluator
 
@@ -26,7 +27,7 @@ def parse_args() -> argparse.Namespace:
         help="Vision Pipeline config used for YOLO and box-merge defaults.",
     )
     parser.add_argument("--model", type=Path, required=True)
-    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--data", type=Path, default=AUGMENTED_DATA_YAML)
     parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--imgsz", type=int, default=None)
     parser.add_argument("--device", default=None)
@@ -41,11 +42,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--badcase-dir", type=Path, default=None)
     parser.add_argument("--badcase-conf", type=float, default=None)
     parser.add_argument("--match-iou", type=float, default=0.5)
-    parser.add_argument(
-        "--pipe-confusion-only",
-        action="store_true",
-        help="Only report Pipe GT to Water stain prediction confusion after pipeline box merge.",
-    )
     return parser.parse_args()
 
 
@@ -69,19 +65,6 @@ def main() -> None:
         if args.merge_box_iou is not None
         else float(merge_config.get("iou_threshold", 0.85))
     )
-    if args.pipe_confusion_only:
-        evaluator.diagnose_pipe_to_water_stain_pipeline(
-            data=args.data,
-            split=args.split,
-            confidence=confidence,
-            nms_iou=nms_iou,
-            match_iou=args.match_iou,
-            image_size=image_size,
-            device=device,
-            containment_threshold=containment_threshold,
-            merge_iou_threshold=merge_iou_threshold,
-        )
-        return
     overrides = {
         key: value
         for key, value in {

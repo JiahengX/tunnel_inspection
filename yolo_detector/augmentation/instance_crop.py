@@ -126,15 +126,12 @@ def is_crop_acceptable(
     max_water_stain_area_ratio: float = 0.25,
     max_distractor_to_focus_ratio: float = 8.0,
     water_stain_class_id: int = 2,
-    ignored_class_ids: tuple[int, ...] = (),
 ) -> bool:
     if not boxes:
         return False
     crop_area = max(float(crop_width * crop_height), 1.0)
     focus_area = max(boxes[0].area, 1.0)
     for box in boxes[1:]:
-        if box.class_id in ignored_class_ids:
-            continue
         area_ratio = box.area / crop_area
         if area_ratio > max_distractor_area_ratio:
             return False
@@ -158,7 +155,6 @@ def crop_instance(
     max_water_stain_area_ratio: float = 0.25,
     max_distractor_to_focus_ratio: float = 8.0,
     max_attempts: int = 20,
-    ignored_distractor_class_ids: tuple[int, ...] = (),
 ) -> tuple[np.ndarray, list[Box]] | None:
     """Crop around one target and keep all visible boxes inside the crop."""
     height, width = image.shape[:2]
@@ -196,7 +192,6 @@ def crop_instance(
             max_distractor_area_ratio,
             max_water_stain_area_ratio,
             max_distractor_to_focus_ratio,
-            ignored_class_ids=ignored_distractor_class_ids,
         ):
             continue
         return image[y1:y2, x1:x2].copy(), crop_boxes

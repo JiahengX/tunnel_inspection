@@ -30,7 +30,7 @@ from inspection_agent.tools.report_adapter import REQUIRED_REPORT_HEADINGS, Repo
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-FIXED_IMAGE = PROJECT_ROOT / "data" / "original_data_9b" / "H8_4.jpg"
+FIXED_IMAGE = PROJECT_ROOT / "data" / "current" / "data" / "H8_4.jpg"
 PIPELINE_FINGERPRINT = "phase8-mock-pipeline"
 
 

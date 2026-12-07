@@ -37,7 +37,7 @@ def test_real_vision_tool_on_fixed_repository_image() -> None:
         artifact_policy=policy,
         pipeline_fingerprint="registration-only",
     )
-    image = PROJECT_ROOT / "data" / "original_data_9b" / "H8_4.jpg"
+    image = PROJECT_ROOT / "data" / "current" / "data" / "H8_4.jpg"
     registered = runtime.register_image(image)
     request = VisionRequest(
         image_reference=registered.reference,
