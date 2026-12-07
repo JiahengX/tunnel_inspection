@@ -9,26 +9,22 @@ import yaml
 from yolo_detector.yolo import trainer as trainer_module
 
 
-def test_baseline_config_fixes_only_explicit_training_values() -> None:
-    config = trainer_module.load_yaml("yolo_detector/configs/experiments/baseline.yaml")
+def test_default_config_uses_the_baseline_experiment() -> None:
+    assert trainer_module.DEFAULT_CONFIG == "yolo_detector/configs/experiments/baseline.yaml"
+    config = trainer_module.load_yaml(trainer_module.DEFAULT_CONFIG)
 
-    assert config["model"] == "yolo_detector/weights/yolo26n.pt"
-    assert config["data"] == "yolo_detector/configs/datasets/tunnel_3class.yaml"
-    assert config["name"] == "yolo26_tunnel"
+    assert config["model"] == "checkpoints/weights/yolo26n.pt"
+    assert config["data"] == "data/derived/yolo/augmented_4_nopipe/data.yaml"
+    assert config["name"] == "e0_baseline_reproduced"
     assert config["train"] == {
         "epochs": 100,
-        "batch": 32,
+        "batch": 16,
         "imgsz": 1760,
-        "workers": 8,
+        "device": "cuda:0",
+        "workers": 12,
         "use_weighted_sampler": False,
+        "weighted_sampler_reference_data": "data/derived/yolo/original",
     }
-
-
-def test_baseline_dataset_config_matches_existing_three_class_dataset() -> None:
-    baseline_data = trainer_module.load_yaml("yolo_detector/configs/datasets/tunnel_3class.yaml")
-    existing_data = trainer_module.load_yaml("yolo_detector/datasets/original/data.yaml")
-
-    assert baseline_data == existing_data
 
 
 def test_train_preserves_arguments_and_writes_reproducibility_artifacts(
