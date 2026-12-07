@@ -5,7 +5,7 @@ model: checkpoints/weights/yolo26n.pt
 data: data/derived/yolo/augmented/data.yaml
 
 project: outputs/yolo/runs
-name: e0_baseline_reproduced
+name: baseline
 exist_ok: true
 
 train:

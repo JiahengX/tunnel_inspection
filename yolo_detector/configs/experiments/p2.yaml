@@ -5,7 +5,7 @@ model: yolo_detector/configs/models/yolo26_p2.yaml
 data: data/derived/yolo/augmented/data.yaml
 
 project: outputs/yolo/runs
-name: e2_p2
+name: p2
 exist_ok: true
 
 train:
