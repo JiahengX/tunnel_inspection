@@ -29,17 +29,25 @@ Train:
 ```bash
 python yolo_detector/scripts/train.py
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
 ```
 
 `scripts/train.py` uses `configs/experiments/baseline.yaml` by default. CLI
 overrides such as `--epochs`, `--batch`, `--imgsz`, and `--data` take precedence over
 the experiment config.
 
+The mapped P2 experiment expects the [official YOLO26n checkpoint](https://huggingface.co/Ultralytics/YOLO26/resolve/main/yolo26n.pt)
+at `checkpoints/weights/yolo26n.pt`. It uses the P2 model and training settings
+with explicit transfer rules in `weight_mapping`. The training model is
+initialized from those rules, and the run saves `weight_mapping.json` alongside
+`metadata.json`. The mapped CLI run uses one training device and creates a new
+run directory if `p2_mapped` already exists.
+
 Predict:
 
 ```bash
 python yolo_detector/scripts/predict.py \
-  --model outputs/yolo/runs/e2_p2/weights/best.pt \
+  --model outputs/yolo/runs/p2/weights/best.pt \
   --input data/current/data \
   --output_dir outputs/yolo/predict
 ```
@@ -48,6 +56,6 @@ Evaluate:
 
 ```bash
 python yolo_detector/scripts/evaluate.py \
-  --model outputs/yolo/runs/e2_p2/weights/best.pt \
+  --model outputs/yolo/runs/p2_mapped/weights/best.pt \
   --data data/derived/yolo/augmented/data.yaml
 ```

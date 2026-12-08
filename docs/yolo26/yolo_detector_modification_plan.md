@@ -10,14 +10,16 @@ E2 在 YOLO26n 的 P3/P4/P5 检测基础上增加 P2 高分辨率分支，以改
 
 ## 2. 训练配置
 
-E0 Baseline 使用 `yolo_detector/configs/experiments/baseline.yaml`，默认输入尺寸为 960，运行目录为 `outputs/yolo/runs/e0_baseline_reproduced`。
+E0 Baseline 使用 `yolo_detector/configs/experiments/baseline.yaml`，默认输入尺寸为 960，运行目录为 `outputs/yolo/runs/baseline`。
 
 E2 P2 的配置如下。
 
 - 实验配置为 `yolo_detector/configs/experiments/p2.yaml`。
 - 模型结构为 `yolo_detector/configs/models/yolo26_p2.yaml`。
 - 训练使用 `data/derived/yolo/augmented/data.yaml` 和预训练权重 `checkpoints/weights/yolo26n.pt`。
-- 默认训练 100 轮，batch size 为 16，输入尺寸为 960，运行目录为 `outputs/yolo/runs/e2_p2`。
+- 默认训练 100 轮，batch size 为 16，输入尺寸为 960，运行目录为 `outputs/yolo/runs/p2`。
+
+`p2_mapped.yaml` 复用相同模型、数据和训练设置，通过 `weight_mapping.layers` 指定主干和颈部层的映射，通过 `weight_mapping.detect` 按步幅指定 Detect 分支的映射。迁移在训练模型构建时完成，新层与不兼容张量保留初始化值。运行报告为 `outputs/yolo/runs/p2_mapped/weight_mapping.json`。
 
 两个实验共用三分类增强数据。生成流程从 `data/current/data` 读取原始标注，按 `data/current/splits` 中的固定划分转换，再仅对训练集增强。生成命令见 [YOLO Detector](../../yolo_detector/README.md#prepare-the-dataset)。
 
@@ -26,6 +28,7 @@ E2 P2 的配置如下。
 ```bash
 python yolo_detector/scripts/train.py
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
 ```
 
 ## 3. 评估
@@ -34,7 +37,7 @@ python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments
 
 ```bash
 python yolo_detector/scripts/evaluate.py \
-  --model outputs/yolo/runs/e2_p2/weights/best.pt \
+  --model outputs/yolo/runs/p2_mapped/weights/best.pt \
   --data data/derived/yolo/augmented/data.yaml
 ```
 
@@ -65,6 +68,7 @@ python yolo_detector/scripts/evaluate.py \
 ├── model.yaml                # 本次实际使用的模型结构快照
 ├── dataset.yaml              # 本次实际使用的数据配置快照
 ├── metadata.json             # git、依赖、CUDA、权重、seed 等环境元数据
+├── weight_mapping.json       # 启用显式映射时记录迁移张量及跳过原因
 ├── metrics.json              # 机器可读指标
 ├── results.csv               # 逐 epoch 训练/验证结果（如训练框架生成）
 ├── weights/

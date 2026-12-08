@@ -118,11 +118,10 @@ class YOLOTrainer:
         self.config_path = resolve_project_path(config_path).resolve()
         self.config = load_yaml(self.config_path)
         model_path = resolve_project_path(self.config["model"]).resolve()
-        if not model_path.exists():
-            raise FileNotFoundError(f"YOLO weight file not found: {model_path}")
+        if not model_path.is_file():
+            raise FileNotFoundError(f"YOLO model file not found: {model_path}")
         self.model_path = model_path
-        print(f"Loading YOLO weights: {model_path}")
-        print(f"YOLO weight size: {model_path.stat().st_size / 1024 / 1024:.2f} MB")
+        print(f"Loading YOLO model: {model_path}")
         self.model = YOLO(str(model_path))
 
     def _register_reproducibility_callbacks(
@@ -130,6 +129,7 @@ class YOLOTrainer:
         *,
         resolved_config: dict[str, Any],
         data_path: Path,
+        pretrained: dict[str, str | None] | None,
     ) -> None:
         def write_run_inputs(trainer: Any) -> None:
             save_dir = Path(trainer.save_dir)
@@ -143,21 +143,23 @@ class YOLOTrainer:
             model_yaml = getattr(getattr(trainer, "model", None), "yaml", None)
             if model_yaml is None:
                 model_yaml = getattr(getattr(self.model, "model", None), "yaml", {})
-            _write_yaml(save_dir / "model.yaml", model_yaml or {"pretrained_weights": str(self.model_path)})
+            _write_yaml(save_dir / "model.yaml", model_yaml or {"model": str(self.model_path)})
             _write_yaml(save_dir / "dataset.yaml", load_yaml(data_path))
 
             metadata = {
                 "git_commit": _git_commit(),
                 "versions": _runtime_versions(),
-                "pretrained_weights": {
-                    "path": str(self.model_path),
-                    "sha256": _sha256(self.model_path),
-                },
+                "pretrained_weights": pretrained,
                 "seed": actual_args.get("seed"),
                 "imgsz": actual_args.get("imgsz"),
                 "batch": actual_args.get("batch"),
                 "epochs": actual_args.get("epochs"),
             }
+            report = getattr(trainer, "weight_mapping_report", None)
+            if report is not None:
+                filename = "weight_mapping.json"
+                _write_json(save_dir / filename, {"pretrained_weights": pretrained, **report})
+                metadata["weight_mapping_report"] = filename
             _write_json(save_dir / "metadata.json", metadata)
 
         def write_final_metrics(trainer: Any) -> None:
@@ -177,6 +179,37 @@ class YOLOTrainer:
         project_path.mkdir(parents=True, exist_ok=True)
         use_weighted_sampler = bool(train_cfg.pop("use_weighted_sampler", use_weighted_sampler))
         weighted_sampler_reference_data = train_cfg.pop("weighted_sampler_reference_data", weighted_sampler_reference_data)
+        weight_mapping = self.config.get("weight_mapping")
+        configured_pretrained = train_cfg.get("pretrained", True)
+        pretrained_path = None
+        pretrained_source = None
+        if isinstance(configured_pretrained, (str, Path)):
+            pretrained_path = resolve_project_path(configured_pretrained).resolve()
+            pretrained_source = str(configured_pretrained)
+            if pretrained_path.is_file():
+                pretrained_source = str(pretrained_path)
+                train_cfg["pretrained"] = pretrained_source
+        elif configured_pretrained and self.model_path.suffix == ".pt":
+            pretrained_path = self.model_path
+            pretrained_source = str(pretrained_path)
+        pretrained = (
+            {"path": pretrained_source, "sha256": _sha256(pretrained_path) if pretrained_path is not None else None}
+            if pretrained_source is not None else None
+        )
+        mapping_options = {}
+        if weight_mapping is not None:
+            from yolo_detector.yolo.weight_mapping import mapped_detection_trainer
+
+            if self.model_path.suffix not in {".yaml", ".yml"} or train_cfg.get("resume"):
+                raise ValueError("Explicit weight mapping requires a model YAML and a fresh training run")
+            if pretrained_path is None or pretrained_path.suffix != ".pt":
+                raise ValueError("Explicit weight mapping requires a .pt file in train.pretrained")
+            if not pretrained_path.is_file():
+                raise FileNotFoundError(f"YOLO pretrained weights not found: {pretrained_path}")
+            expected_hash = weight_mapping.get("source_sha256")
+            if expected_hash is not None and pretrained["sha256"] != expected_hash:
+                raise ValueError(f"Pretrained weight SHA-256 does not match the configured source: {pretrained_path}")
+            mapping_options = {"trainer": mapped_detection_trainer(pretrained_path, weight_mapping), "pretrained": False}
         if use_weighted_sampler:
             install_weighted_sampler_patch(reference_dataset_dir=resolve_project_path(weighted_sampler_reference_data))
         name = str(self.config.get("name", "yolo26_tunnel"))
@@ -199,7 +232,9 @@ class YOLOTrainer:
             resolved_config["train"]["weighted_sampler_reference_data"] = str(
                 resolve_project_path(weighted_sampler_reference_data).resolve()
             )
-        self._register_reproducibility_callbacks(resolved_config=resolved_config, data_path=data_path)
+        self._register_reproducibility_callbacks(
+            resolved_config=resolved_config, data_path=data_path, pretrained=pretrained
+        )
         print(f"YOLO data yaml: {data_path}")
         print(f"YOLO project dir: {project_path}")
         print(f"YOLO run name: {name}")
@@ -209,7 +244,7 @@ class YOLOTrainer:
             project=str(project_path),
             name=name,
             exist_ok=exist_ok,
-            **train_cfg,
+            **{**train_cfg, **mapping_options},
         )
         trainer = getattr(self.model, "trainer", None)
         save_dir = getattr(trainer, "save_dir", None)

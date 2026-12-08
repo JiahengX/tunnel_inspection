@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import yaml
 
 from yolo_detector.yolo import trainer as trainer_module
@@ -15,7 +16,7 @@ def test_default_config_uses_the_baseline_experiment() -> None:
 
     assert config["model"] == "checkpoints/weights/yolo26n.pt"
     assert config["data"] == "data/derived/yolo/augmented/data.yaml"
-    assert config["name"] == "e0_baseline_reproduced"
+    assert config["name"] == "baseline"
     assert config["train"] == {
         "epochs": 100,
         "batch": 16,
@@ -27,11 +28,16 @@ def test_default_config_uses_the_baseline_experiment() -> None:
     }
 
 
+@pytest.mark.parametrize("initialize_from", ["checkpoint_model", "pretrained_argument", "scratch"])
 def test_train_preserves_arguments_and_writes_reproducibility_artifacts(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, initialize_from: str
 ) -> None:
-    model_path = tmp_path / "yolo26n.pt"
-    model_path.write_bytes(b"test weights")
+    weights_path = tmp_path / "yolo26n.pt"
+    weights_path.write_bytes(b"test weights")
+    model_path = weights_path if initialize_from == "checkpoint_model" else tmp_path / "model.yaml"
+    if model_path != weights_path:
+        model_path.write_text("nc: 3\n", encoding="utf-8")
+    pretrained_arg = {"pretrained": str(weights_path)} if initialize_from == "pretrained_argument" else {}
     data_path = tmp_path / "dataset.yaml"
     data_path.write_text(
         "path: dataset\ntrain: images/train\nval: images/val\nnames: {0: Crack}\n",
@@ -53,6 +59,7 @@ def test_train_preserves_arguments_and_writes_reproducibility_artifacts(
                     "imgsz": 1760,
                     "workers": 8,
                     "use_weighted_sampler": False,
+                    **pretrained_arg,
                 },
             }
         ),
@@ -109,6 +116,7 @@ def test_train_preserves_arguments_and_writes_reproducibility_artifacts(
         "batch": 16,
         "imgsz": 1760,
         "workers": 8,
+        **pretrained_arg,
     }
 
     run_dir = project_path / "baseline"
@@ -121,7 +129,13 @@ def test_train_preserves_arguments_and_writes_reproducibility_artifacts(
     assert yaml.safe_load((run_dir / "model.yaml").read_text(encoding="utf-8"))["nc"] == 3
     assert yaml.safe_load((run_dir / "dataset.yaml").read_text(encoding="utf-8"))["path"] == "dataset"
     assert metadata["git_commit"] == "abc123"
-    assert metadata["pretrained_weights"]["path"] == str(model_path.resolve())
+    if initialize_from == "scratch":
+        assert metadata["pretrained_weights"] is None
+    else:
+        assert metadata["pretrained_weights"] == {
+            "path": str(weights_path.resolve()),
+            "sha256": trainer_module._sha256(weights_path),
+        }
     assert metadata["seed"] == 0
     assert metadata["imgsz"] == 1760
     assert metadata["batch"] == 16

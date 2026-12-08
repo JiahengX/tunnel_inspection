@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+import yaml
+
+torch = pytest.importorskip("torch")
+
+from yolo_detector.yolo.trainer import ROOT, YOLOTrainer, _sha256, load_yaml
+from yolo_detector.yolo.weight_mapping import DETECT_BRANCHES, map_pretrained_weights
+
+
+MAPPED_CONFIG = ROOT / "yolo_detector/configs/experiments/p2_mapped.yaml"
+
+
+@pytest.fixture(scope="module")
+def official_weights() -> Path:
+    pytest.importorskip("ultralytics")
+    override = os.environ.get("YOLO26N_TEST_WEIGHTS")
+    path = Path(override) if override else ROOT / "checkpoints/weights/yolo26n.pt"
+    if not path.is_file() and override is None:
+        pytest.skip("Set YOLO26N_TEST_WEIGHTS or provide checkpoints/weights/yolo26n.pt")
+    assert _sha256(path) == load_yaml(MAPPED_CONFIG)["weight_mapping"]["source_sha256"]
+    return path.resolve()
+
+
+def test_mapped_run_preserves_p2_experiment_settings():
+    original = load_yaml(MAPPED_CONFIG.with_name("p2.yaml"))
+    mapped = load_yaml(MAPPED_CONFIG)
+    for key in ("schema_version", "model", "data", "project", "train"):
+        assert mapped[key] == original[key]
+    assert mapped["name"] == "p2_mapped"
+    assert mapped["exist_ok"] is False
+
+
+def test_official_weights_match_and_p2_forward(official_weights):
+    from ultralytics import YOLO
+
+    config = load_yaml(MAPPED_CONFIG)
+    source = YOLO(str(official_weights)).model.eval()
+    target = YOLO(str(ROOT / config["model"])).model.eval()
+    before = {key: value.clone() for key, value in target.state_dict().items()}
+    report = map_pretrained_weights(source, target, config["weight_mapping"])
+    source_state, target_state = source.state_dict(), target.state_dict()
+
+    layer_pairs = {**{i: i for i in range(17)}, 17: 23, 19: 25, 20: 26, 22: 28}
+    expected = {}
+    for src, dst in layer_pairs.items():
+        for suffix, value in source.model[src].state_dict().items():
+            key = f"model.{dst}.{suffix}"
+            if key in before and before[key].shape == value.shape:
+                expected[key] = f"model.{src}.{suffix}"
+    for family in DETECT_BRANCHES:
+        for src_index in range(3):
+            src_prefix = f"model.23.{family}.{src_index}"
+            dst_prefix = f"model.29.{family}.{src_index + 1}"
+            if family.endswith("cv2"):
+                suffixes = getattr(source.model[23], family)[src_index].state_dict()
+            else:
+                # The first depthwise convolution retains its input width at each stride.
+                suffixes = (f"0.0.{key}" for key in getattr(source.model[23], family)[src_index][0][0].state_dict())
+            for suffix in suffixes:
+                expected[f"{dst_prefix}.{suffix}"] = f"{src_prefix}.{suffix}"
+
+    reported = {entry["target"]: entry["source"] for group in report["mappings"] for entry in group["transferred"]}
+    assert reported == expected
+    assert report["summary"]["transferred_tensors"] == len(expected)
+    assert report["summary"]["skipped_target_tensors"] == len(before) - len(expected)
+    for key, value in target_state.items():
+        expected_value = source_state[expected[key]] if key in expected else before[key]
+        assert torch.equal(value, expected_value), key
+    for family in ("cv3", "one2one_cv3"):
+        for branch in getattr(target.model[-1], family):
+            assert branch[0][1].conv.out_channels == 32
+
+    with torch.inference_mode():
+        predictions, raw = target(torch.zeros(1, 3, 64, 64))
+    assert predictions.ndim == 3 and predictions.shape[0] == 1
+    if target.model[-1].end2end:
+        assert predictions.shape[-1] == 6
+    else:
+        assert predictions.shape == (1, 7, 340)
+    assert torch.isfinite(predictions).all()
+    for branch in ("one2many", "one2one"):
+        assert raw[branch]["boxes"].shape == (1, 4, 340)
+        assert raw[branch]["scores"].shape == (1, 3, 340)
+        assert torch.isfinite(raw[branch]["boxes"]).all()
+        assert torch.isfinite(raw[branch]["scores"]).all()
+
+
+def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path, monkeypatch):
+    from ultralytics.engine import model as engine_model
+    from ultralytics.models.yolo.detect import DetectionTrainer
+    from ultralytics.nn.tasks import load_checkpoint
+
+    class InitializationChecked(Exception):
+        pass
+
+    config = load_yaml(MAPPED_CONFIG)
+    dataset_file = tmp_path / "dataset.yaml"
+    names = {0: "Crack", 1: "Spalling", 2: "Water stain"}
+    dataset_file.write_text(yaml.safe_dump({"names": names}), encoding="utf-8")
+    config.update(data=str(dataset_file), project=str(tmp_path / "runs"))
+    config["train"]["pretrained"] = str(official_weights)
+    config_file = tmp_path / "p2_mapped.yaml"
+    config_file.write_text(yaml.safe_dump(config), encoding="utf-8")
+    source, _ = load_checkpoint(str(official_weights))
+    source_state = source.state_dict()
+
+    def check_training_model(self):
+        self.setup_model()
+        self.set_model_attributes()
+        assert self.args.pretrained is False
+        state = self.model.state_dict()
+        report = self.weight_mapping_report
+        for group in report["mappings"]:
+            for entry in group["transferred"]:
+                assert torch.equal(state[entry["target"]], source_state[entry["source"]]), entry["target"]
+        self.run_callbacks("on_train_start")
+        raise InitializationChecked
+
+    monkeypatch.setattr(engine_model.checks, "check_pip_update_available", lambda: None)
+    monkeypatch.setattr(DetectionTrainer, "get_dataset", lambda self: {"nc": 3, "channels": 3, "names": names})
+    monkeypatch.setattr(DetectionTrainer, "train", check_training_model)
+    wrapper = YOLOTrainer(config_file)
+    with pytest.raises(InitializationChecked):
+        wrapper.train(device="cpu")
+
+    run_dir = wrapper.model.trainer.save_dir
+    metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
+    report = json.loads((run_dir / metadata["weight_mapping_report"]).read_text(encoding="utf-8"))
+    expected_pretrained = {"path": str(official_weights), "sha256": config["weight_mapping"]["source_sha256"]}
+    assert report["pretrained_weights"] == metadata["pretrained_weights"] == expected_pretrained
+    assert report["summary"]["transferred_tensors"] > 0
