@@ -139,8 +139,13 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
     assert all(key.startswith(("model.23.cv3.", "model.23.one2one_cv3.")) for key in native_only)
 
 
-@pytest.mark.parametrize("experiment", ["p2_mapped", "p2_lfp", "baseline_lfp"])
-def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path, monkeypatch, experiment):
+@pytest.mark.parametrize(
+    "experiment,lfp_count,expected_target",
+    [("p2_mapped", 0, 902), ("p2_lfp", 4, 910), ("baseline_lfp", 3, 714), ("p2_lfp_3scale", 3, 908)],
+)
+def test_training_initialization_keeps_mapped_weights(
+    official_weights, tmp_path, monkeypatch, experiment, lfp_count, expected_target
+):
     from ultralytics.engine import model as engine_model
     from ultralytics.models.yolo.detect import DetectionTrainer
     from ultralytics.nn.tasks import load_checkpoint
@@ -162,8 +167,7 @@ def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path
     apply_mapping = weight_mapping.map_pretrained_weights
 
     def capture_initial_lfp(source, model, mapping):
-        lfp_end = {"p2_lfp": 15, "baseline_lfp": 14}.get(experiment, 11)
-        for index in range(11, lfp_end):
+        for index in range(11, 11 + lfp_count):
             for key, value in model.model[index].state_dict().items():
                 initialized_lfp[f"model.{index}.{key}"] = value.clone()
         return apply_mapping(source, model, mapping)
@@ -179,12 +183,10 @@ def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path
                 assert torch.equal(state[entry["target"]], source_state[entry["source"]]), entry["target"]
         for key, initialized in initialized_lfp.items():
             assert torch.equal(state[key], initialized), key
-        if experiment in {"p2_lfp", "baseline_lfp"}:
-            expected_lfp, expected_target = (8, 910) if experiment == "p2_lfp" else (6, 714)
-            assert len(initialized_lfp) == expected_lfp
-            assert report["summary"]["transferred_tensors"] == 588
-            assert report["summary"]["target_tensors"] == expected_target
-            assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_lfp.keys()
+        assert len(initialized_lfp) == 2 * lfp_count
+        assert report["summary"]["transferred_tensors"] == 588
+        assert report["summary"]["target_tensors"] == expected_target
+        assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_lfp.keys()
         self.run_callbacks("on_train_start")
         raise InitializationChecked
 
@@ -199,7 +201,7 @@ def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path
     run_dir = wrapper.model.trainer.save_dir
     metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["seed"] == 0
-    if experiment == "baseline_lfp":
+    if experiment in {"baseline_lfp", "p2_lfp_3scale"}:
         resolved = load_yaml(run_dir / "experiment.resolved.yaml")
         assert resolved["ultralytics_args"]["deterministic"] is True
     report = json.loads((run_dir / metadata["weight_mapping_report"]).read_text(encoding="utf-8"))

@@ -11,6 +11,8 @@ from yolo_detector.yolo.trainer import ROOT, load_yaml
 
 MODEL = ROOT / "yolo_detector/configs/models/yolo26_p2_lfp.yaml"
 EXPERIMENT = ROOT / "yolo_detector/configs/experiments/p2_lfp.yaml"
+P2_LFP_3SCALE_MODEL = MODEL.with_name("yolo26_p2_lfp_3scale.yaml")
+P2_LFP_3SCALE_EXPERIMENT = EXPERIMENT.with_name("p2_lfp_3scale.yaml")
 BASELINE_LFP_MODEL = MODEL.with_name("yolo26_lfp.yaml")
 BASELINE_LFP_EXPERIMENT = EXPERIMENT.with_name("baseline_lfp.yaml")
 
@@ -100,17 +102,66 @@ def test_lfp_experiment_matches_p2_mapped():
     assert p2["head"][-1][1:] == lfp_model["head"][-1][1:]
 
 
-def test_lfp_model_full_resolution_and_gradients():
+def test_three_scale_lfp_only_removes_p2_purification():
+    parent = load_yaml(MODEL)
+    three_scale = load_yaml(P2_LFP_3SCALE_MODEL)
+    assert {key: value for key, value in parent.items() if key != "head"} == {
+        key: value for key, value in three_scale.items() if key != "head"
+    }
+    assert parent["head"][0] == [2, 1, "LFP", []]
+
+    def remap(index):
+        if index == 11:
+            return 2
+        return index - 1 if index > 11 else index
+
+    expected_head = []
+    for inputs, repeats, module, args in parent["head"][1:]:
+        sources = [remap(index) for index in inputs] if isinstance(inputs, list) else remap(inputs)
+        expected_head.append([sources, repeats, module, args])
+    assert three_scale["head"] == expected_head
+    assert three_scale["head"][21 - 11] == [[-1, 2], 1, "Concat", [1]]
+
+
+def test_three_scale_lfp_reuses_p2_lfp_training_and_checkpoint():
+    parent = load_yaml(EXPERIMENT)
+    three_scale = load_yaml(P2_LFP_3SCALE_EXPERIMENT)
+    assert three_scale["model"] == str(P2_LFP_3SCALE_MODEL.relative_to(ROOT))
+    assert three_scale["data"] == parent["data"] and three_scale["project"] == parent["project"]
+    assert three_scale["name"] == "p2_lfp_3scale" and three_scale["exist_ok"] is False
+    assert three_scale["train"] == {**parent["train"], "deterministic": True}
+    assert three_scale["weight_mapping"]["source_sha256"] == parent["weight_mapping"]["source_sha256"]
+    assert three_scale["weight_mapping"]["layers"] == {
+        **{index: index for index in range(11)},
+        **{index: index + 3 for index in range(11, 17)},
+        17: 26, 19: 28, 20: 29, 22: 31,
+    }
+    assert three_scale["weight_mapping"]["detect"] == {
+        "source_layer": 23, "target_layer": 32, "branches": {0: 1, 1: 2, 2: 3},
+    }
+
+
+@pytest.mark.parametrize(
+    "model_path,lateral_sources,detect_inputs",
+    [
+        (MODEL, [2, 4, 6, 10], [23, 26, 29, 32]),
+        (P2_LFP_3SCALE_MODEL, [4, 6, 10], [22, 25, 28, 31]),
+    ],
+    ids=["four-lfp-laterals", "three-lfp-laterals"],
+)
+def test_lfp_model_full_resolution_and_gradients(model_path, lateral_sources, detect_inputs):
     pytest.importorskip("ultralytics")
-    model = load_yolo(MODEL).model.eval()
+    model = load_yolo(model_path).model.eval()
     layers = model.model
-    assert [layer.f for layer in layers[11:15]] == [2, 4, 6, 10]
-    assert all(isinstance(layer, LFP) for layer in layers[11:15])
-    assert len({layer.gaussian.sigma.data_ptr() for layer in layers[11:15]}) == 4
-    assert layers[15].f == 14 and layers[31].f == [-1, 14]
-    assert layers[33].f == [23, 26, 29, 32]
+    laterals = [layer for layer in layers if isinstance(layer, LFP)]
+    assert [layer.f for layer in laterals] == lateral_sources
+    assert len({layer.gaussian.sigma.data_ptr() for layer in laterals}) == len(lateral_sources)
+    p5_lateral = 10 + len(lateral_sources)
+    assert layers[p5_lateral + 1].f == p5_lateral and layers[-3].f == [-1, p5_lateral]
+    detect = layers[-1]
+    assert detect.f == detect_inputs
     assert model.stride.tolist() == [4, 8, 16, 32]
-    for family in (layers[33].cv3, layers[33].one2one_cv3):
+    for family in (detect.cv3, detect.one2one_cv3):
         assert all(branch[0][1].conv.out_channels == 32 for branch in family)
 
     lateral_shapes = []
@@ -119,10 +170,10 @@ def test_lfp_model_full_resolution_and_gradients():
         layer.register_forward_hook(
             lambda _, inputs, output: lateral_shapes.append((tuple(inputs[0].shape), tuple(output.shape)))
         )
-        for layer in layers[11:15]
+        for layer in laterals
     ]
     handles.append(
-        layers[33].register_forward_pre_hook(
+        detect.register_forward_pre_hook(
             lambda _, inputs: detect_shapes.extend(tuple(feature.shape) for feature in inputs[0])
         )
     )
@@ -131,9 +182,10 @@ def test_lfp_model_full_resolution_and_gradients():
     for handle in handles:
         handle.remove()
     assert torch.isfinite(predictions).all()
-    assert lateral_shapes == [(shape, shape) for shape in (
-        (1, 64, 240, 240), (1, 128, 120, 120), (1, 128, 60, 60), (1, 256, 30, 30),
-    )]
+    backbone_shapes = {
+        2: (1, 64, 240, 240), 4: (1, 128, 120, 120), 6: (1, 128, 60, 60), 10: (1, 256, 30, 30),
+    }
+    assert lateral_shapes == [(backbone_shapes[index], backbone_shapes[index]) for index in lateral_sources]
     assert detect_shapes == [
         (1, 32, 240, 240), (1, 64, 120, 120), (1, 128, 60, 60), (1, 256, 30, 30),
     ]
@@ -142,7 +194,7 @@ def test_lfp_model_full_resolution_and_gradients():
     # P5 needs at least two wavelet positions for sigma to affect smoothing.
     raw = model(torch.randn(2, 3, 128, 128, generator=torch.Generator().manual_seed(0)))
     (raw["one2many"]["boxes"].square().mean() + raw["one2many"]["scores"].square().mean()).backward()
-    for layer in layers[11:15]:
+    for layer in laterals:
         for parameter in layer.parameters():
             assert parameter.grad is not None and torch.isfinite(parameter.grad).all()
             assert torch.count_nonzero(parameter.grad)

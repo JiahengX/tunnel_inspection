@@ -31,6 +31,7 @@ python yolo_detector/scripts/train.py
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp_3scale.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp.yaml
 ```
 
@@ -48,6 +49,9 @@ run directory if `p2_mapped` already exists.
 The LFP experiment uses the same pretrained checkpoint and training settings
 with four independent Haar-based purification layers. Use the project training
 script to register the custom YAML layer. See the [LFP experiment notes](../docs/yolo26/yolo_detector_modification_plan.md#5-p2--lfp) for the full layer table and verification results.
+
+`p2_lfp_3scale` retains all four Detect inputs and applies LFP only to the
+P3–P5 laterals. It uses the raw P2 lateral from backbone layer L2.
 
 Predict:
 
