@@ -15,6 +15,7 @@ import yaml
 
 from yolo_detector.dataset_config import ORIGINAL_DATASET_DIR
 from yolo_detector.sampling.weighted_sampler import install_weighted_sampler_patch
+from yolo_detector.yolo.model_loader import load_yolo
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -113,8 +114,6 @@ def _write_json(path: Path, value: Any) -> None:
 
 class YOLOTrainer:
     def __init__(self, config_path: str | Path = DEFAULT_CONFIG) -> None:
-        from ultralytics import YOLO
-
         self.config_path = resolve_project_path(config_path).resolve()
         self.config = load_yaml(self.config_path)
         model_path = resolve_project_path(self.config["model"]).resolve()
@@ -122,7 +121,7 @@ class YOLOTrainer:
             raise FileNotFoundError(f"YOLO model file not found: {model_path}")
         self.model_path = model_path
         print(f"Loading YOLO model: {model_path}")
-        self.model = YOLO(str(model_path))
+        self.model = load_yolo(model_path)
 
     def _register_reproducibility_callbacks(
         self,

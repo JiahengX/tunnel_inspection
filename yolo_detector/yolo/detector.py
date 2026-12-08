@@ -7,6 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
+from yolo_detector.yolo.model_loader import load_yolo
+
 
 @dataclass(frozen=True)
 class Detection:
@@ -68,9 +70,7 @@ class YOLODetector:
         min_box_size: float = 2.0,
         min_padding: float = 4.0,
     ) -> None:
-        from ultralytics import YOLO
-
-        self.model = YOLO(str(weights_path))
+        self.model = load_yolo(weights_path)
         self.device = device
         self.conf_threshold = conf_threshold
         self.iou_threshold = iou_threshold

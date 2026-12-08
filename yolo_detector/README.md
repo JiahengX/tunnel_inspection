@@ -30,6 +30,7 @@ Train:
 python yolo_detector/scripts/train.py
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp.yaml
 ```
 
 `scripts/train.py` uses `configs/experiments/baseline.yaml` by default. CLI
@@ -42,6 +43,10 @@ with explicit transfer rules in `weight_mapping`. The training model is
 initialized from those rules, and the run saves `weight_mapping.json` alongside
 `metadata.json`. The mapped CLI run uses one training device and creates a new
 run directory if `p2_mapped` already exists.
+
+The LFP experiment uses the same pretrained checkpoint and training settings
+with four independent Haar-based purification layers. Use the project training
+script to register the custom YAML layer. See the [LFP experiment notes](../docs/yolo26/yolo_detector_modification_plan.md#5-p2--lfp) for the full layer table and verification results.
 
 Predict:
 

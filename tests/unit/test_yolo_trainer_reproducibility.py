@@ -93,8 +93,7 @@ def test_train_preserves_arguments_and_writes_reproducibility_artifacts(
                 callback(self.trainer)
             return "fake-results"
 
-    fake_ultralytics = SimpleNamespace(YOLO=FakeYOLO, __version__="test-version")
-    monkeypatch.setitem(__import__("sys").modules, "ultralytics", fake_ultralytics)
+    monkeypatch.setattr(trainer_module, "load_yolo", FakeYOLO)
     monkeypatch.setattr(trainer_module, "_runtime_versions", lambda: {"ultralytics": "test-version"})
     monkeypatch.setattr(trainer_module, "_git_commit", lambda: "abc123")
     monkeypatch.setattr(

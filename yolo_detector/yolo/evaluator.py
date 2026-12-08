@@ -10,6 +10,8 @@ from typing import Any
 import numpy as np
 import yaml
 
+from yolo_detector.yolo.model_loader import load_yolo
+
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -206,13 +208,11 @@ class YOLOEvaluator:
         config_path: str | Path = "yolo_detector/configs/predict.yaml",
         model_path: str | Path | None = None,
     ) -> None:
-        from ultralytics import YOLO
-
         self.config = load_yaml(config_path)
         configured_model = model_path if model_path is not None else self.config.get("model")
         if configured_model is None:
             raise ValueError("model_path is required when the config has no top-level 'model' value")
-        self.model = YOLO(str(resolve_project_path(configured_model).resolve()))
+        self.model = load_yolo(resolve_project_path(configured_model).resolve())
 
     def data_path(self, override: str | Path | None = None) -> Path:
         configured_data = override if override is not None else self.config.get("data")

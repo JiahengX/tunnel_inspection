@@ -10,6 +10,7 @@ import yaml
 torch = pytest.importorskip("torch")
 
 from yolo_detector.yolo.trainer import ROOT, YOLOTrainer, _sha256, load_yaml
+from yolo_detector.yolo import weight_mapping
 from yolo_detector.yolo.weight_mapping import DETECT_BRANCHES, map_pretrained_weights
 
 
@@ -91,7 +92,8 @@ def test_official_weights_match_and_p2_forward(official_weights):
         assert torch.isfinite(raw[branch]["scores"]).all()
 
 
-def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path, monkeypatch):
+@pytest.mark.parametrize("experiment", ["p2_mapped", "p2_lfp"])
+def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path, monkeypatch, experiment):
     from ultralytics.engine import model as engine_model
     from ultralytics.models.yolo.detect import DetectionTrainer
     from ultralytics.nn.tasks import load_checkpoint
@@ -99,16 +101,25 @@ def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path
     class InitializationChecked(Exception):
         pass
 
-    config = load_yaml(MAPPED_CONFIG)
+    config = load_yaml(MAPPED_CONFIG.with_name(f"{experiment}.yaml"))
     dataset_file = tmp_path / "dataset.yaml"
     names = {0: "Crack", 1: "Spalling", 2: "Water stain"}
     dataset_file.write_text(yaml.safe_dump({"names": names}), encoding="utf-8")
     config.update(data=str(dataset_file), project=str(tmp_path / "runs"))
     config["train"]["pretrained"] = str(official_weights)
-    config_file = tmp_path / "p2_mapped.yaml"
+    config_file = tmp_path / f"{experiment}.yaml"
     config_file.write_text(yaml.safe_dump(config), encoding="utf-8")
     source, _ = load_checkpoint(str(official_weights))
     source_state = source.state_dict()
+    initialized_lfp = {}
+    apply_mapping = weight_mapping.map_pretrained_weights
+
+    def capture_initial_lfp(source, model, mapping):
+        if experiment == "p2_lfp":
+            for index in range(11, 15):
+                for key, value in model.model[index].state_dict().items():
+                    initialized_lfp[f"model.{index}.{key}"] = value.clone()
+        return apply_mapping(source, model, mapping)
 
     def check_training_model(self):
         self.setup_model()
@@ -119,18 +130,27 @@ def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path
         for group in report["mappings"]:
             for entry in group["transferred"]:
                 assert torch.equal(state[entry["target"]], source_state[entry["source"]]), entry["target"]
+        for key, initialized in initialized_lfp.items():
+            assert torch.equal(state[key], initialized), key
+        if experiment == "p2_lfp":
+            assert len(initialized_lfp) == 8
+            assert report["summary"]["transferred_tensors"] == 588
+            assert report["summary"]["target_tensors"] == 910
+            assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_lfp.keys()
         self.run_callbacks("on_train_start")
         raise InitializationChecked
 
     monkeypatch.setattr(engine_model.checks, "check_pip_update_available", lambda: None)
     monkeypatch.setattr(DetectionTrainer, "get_dataset", lambda self: {"nc": 3, "channels": 3, "names": names})
     monkeypatch.setattr(DetectionTrainer, "train", check_training_model)
+    monkeypatch.setattr(weight_mapping, "map_pretrained_weights", capture_initial_lfp)
     wrapper = YOLOTrainer(config_file)
     with pytest.raises(InitializationChecked):
         wrapper.train(device="cpu")
 
     run_dir = wrapper.model.trainer.save_dir
     metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
+    assert metadata["seed"] == 0
     report = json.loads((run_dir / metadata["weight_mapping_report"]).read_text(encoding="utf-8"))
     expected_pretrained = {"path": str(official_weights), "sha256": config["weight_mapping"]["source_sha256"]}
     assert report["pretrained_weights"] == metadata["pretrained_weights"] == expected_pretrained

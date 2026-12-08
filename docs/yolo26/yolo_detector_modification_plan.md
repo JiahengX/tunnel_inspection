@@ -76,3 +76,77 @@ python yolo_detector/scripts/evaluate.py \
 ```
 
 实验名称只用于阅读，不能代替上述元数据。恢复实验时不应依赖“记得当时用了什么参数”。
+
+## 5. P2 + LFP
+
+LFP 对每条侧向特征做单层 Haar 分解，用 LL 的通道均值和最大值生成空间注意力，对 LH、HL、HH 加权，再对幅值低于 0.5 的加权系数选用高斯滤波结果。空间注意力使用无偏置的 7×7 卷积。高斯核为 3×3，初始 sigma 为 1.0，边缘采用官方实现的复制填充。Haar 边界采用零填充。[论文 §3.1](https://arxiv.org/html/2508.06878#S3.SS1) · [官方源码](https://github.com/mengduann/NS-FPN/blob/main/model/NS_FPN.py)
+
+论文的 NS-FPN 先用 1×1 卷积将侧向特征统一为 64 通道，再结合 SFS 做自顶向下融合。本实验直接对 YOLO26n 的四条原通道侧向特征做净化，保留现有 FPN/PAN 的上采样、拼接、C3k2 和 Detect。L14 的输出同时进入 L15 与 L31，Detect 的分类隐藏宽度保持 32 通道。[论文 §3](https://arxiv.org/html/2508.06878#S3) · [官方 `NS_FPN.forward`](https://github.com/mengduann/NS-FPN/blob/main/model/NS_FPN.py#L228-L262)
+
+官方 `ConvDWT` 把高频按子带优先展开，`ConvIDWT` 直接以通道优先 reshape，多通道时两步的布局不同。项目实现保留 `B×C×3×H′×W′`，只在逐通道 Gaussian 卷积时临时展开，并用原布局恢复。奇数边在右侧和底部各补至偶数，IDWT 后裁回原尺寸，避免参考实现的插值改变小波系数。[官方 DWT 与 IDWT 源码](https://github.com/mengduann/NS-FPN/blob/main/model/NS_FPN.py#L24-L63)
+
+### 完整层索引
+
+下表使用 960×960 输入，形状省略 batch 维。
+
+| 层 | 模块 | 输入 | 输出 C×H×W |
+|---:|---|---|---|
+| L0 | Conv | 图像 | 16×480×480 |
+| L1 | Conv | L0 | 32×240×240 |
+| L2 | C3k2 | L1 | 64×240×240 |
+| L3 | Conv | L2 | 64×120×120 |
+| L4 | C3k2 | L3 | 128×120×120 |
+| L5 | Conv | L4 | 128×60×60 |
+| L6 | C3k2 | L5 | 128×60×60 |
+| L7 | Conv | L6 | 256×30×30 |
+| L8 | C3k2 | L7 | 256×30×30 |
+| L9 | SPPF | L8 | 256×30×30 |
+| L10 | C2PSA | L9 | 256×30×30 |
+| L11 | LFP | L2 | 64×240×240 |
+| L12 | LFP | L4 | 128×120×120 |
+| L13 | LFP | L6 | 128×60×60 |
+| L14 | LFP | L10 | 256×30×30 |
+| L15 | Upsample ×2 | L14 | 256×60×60 |
+| L16 | Concat | L15、L13 | 384×60×60 |
+| L17 | C3k2 | L16 | 128×60×60 |
+| L18 | Upsample ×2 | L17 | 128×120×120 |
+| L19 | Concat | L18、L12 | 256×120×120 |
+| L20 | C3k2 | L19 | 64×120×120 |
+| L21 | Upsample ×2 | L20 | 64×240×240 |
+| L22 | Concat | L21、L11 | 128×240×240 |
+| L23 | C3k2 | L22 | 32×240×240 |
+| L24 | Conv | L23 | 32×120×120 |
+| L25 | Concat | L24、L20 | 96×120×120 |
+| L26 | C3k2 | L25 | 64×120×120 |
+| L27 | Conv | L26 | 64×60×60 |
+| L28 | Concat | L27、L17 | 192×60×60 |
+| L29 | C3k2 | L28 | 128×60×60 |
+| L30 | Conv | L29 | 128×30×30 |
+| L31 | Concat | L30、L14 | 384×30×30 |
+| L32 | C3k2 | L31 | 256×30×30 |
+| L33 | Detect | L23、L26、L29、L32 | stride 4、8、16、32 |
+
+### 权重迁移与复杂度
+
+官方 YOLO26n 的层映射为 `0–10 → 0–10`、`11–16 → 15–20`、`17 → 27`、`19 → 29`、`20 → 30`、`22 → 32`。Detect 为 `23 → 33`，两套检测分支均按步幅将源索引 0、1、2 对应到目标索引 1、2、3。
+
+迁移了 588 个目标张量，其中 468 个来自主干和颈部，Detect 回归分支 84 个、分类分支 36 个。322 个目标张量保留初始化，其中 202 个未配置映射、102 个形状不兼容、18 个属于不兼容 BN 的计数器。L11–L14 的 8 个参数张量全部独立初始化。
+
+| 模型 | 参数量 | GFLOPs @ 960×960 |
+|---|---:|---:|
+| YOLO26n + P2 | 2,516,504 | 16.9596 |
+| YOLO26n + P2 + LFP | 2,516,900 | 17.0769 |
+| 增量 | 396 | 0.1173 |
+
+GFLOPs 使用 PyTorch Profiler 对 batch=1 的完整 960×960 输入前向计数，覆盖卷积、矩阵乘法及 profiler 支持的逐元素算子。Ultralytics 默认 `get_flops` 使用 THOP 和步幅外推，本模型在该口径下为 16.8890 GFLOPs。
+
+Ultralytics 8.4.101 下验证了小波重建、PyWavelets 子带对照、CPU AMP、四层 LFP 梯度、960×960 四尺度前向、检查点重载和训练初始化后的官方权重一致性。本地没有 CUDA 设备，CUDA AMP 测试跳过。
+
+```bash
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp.yaml
+
+python yolo_detector/scripts/evaluate.py \
+  --model outputs/yolo/runs/p2_lfp/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml \
+  --split val
+```
