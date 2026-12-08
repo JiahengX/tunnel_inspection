@@ -150,3 +150,66 @@ python yolo_detector/scripts/evaluate.py \
   --data data/derived/yolo/augmented/data.yaml \
   --split val
 ```
+
+## 6. Baseline + LFP
+
+`baseline_lfp.yaml` 以官方 YOLO26n 三尺度模型为底图，在 L4、L6、L10 通向 Neck 的支路上各加入一个独立 LFP。L13 同时供 FPN 上采样和 PAN 的 P5 拼接使用。现有 Haar 分解、gate 0.5 和可学习的初始 sigma 1.0 原样复用。Detect 的两套分类分支保持 64 通道中间宽度。
+
+### Baseline + LFP 层索引
+
+下表使用 960×960 输入，形状省略 batch 维。
+
+| 层 | 模块 | 输入 | 输出 C×H×W |
+|---:|---|---|---|
+| L0 | Conv | 图像 | 16×480×480 |
+| L1 | Conv | L0 | 32×240×240 |
+| L2 | C3k2 | L1 | 64×240×240 |
+| L3 | Conv | L2 | 64×120×120 |
+| L4 | C3k2 | L3 | 128×120×120 |
+| L5 | Conv | L4 | 128×60×60 |
+| L6 | C3k2 | L5 | 128×60×60 |
+| L7 | Conv | L6 | 256×30×30 |
+| L8 | C3k2 | L7 | 256×30×30 |
+| L9 | SPPF | L8 | 256×30×30 |
+| L10 | C2PSA | L9 | 256×30×30 |
+| L11 | LFP | L4 | 128×120×120 |
+| L12 | LFP | L6 | 128×60×60 |
+| L13 | LFP | L10 | 256×30×30 |
+| L14 | Upsample ×2 | L13 | 256×60×60 |
+| L15 | Concat | L14、L12 | 384×60×60 |
+| L16 | C3k2 | L15 | 128×60×60 |
+| L17 | Upsample ×2 | L16 | 128×120×120 |
+| L18 | Concat | L17、L11 | 256×120×120 |
+| L19 | C3k2 | L18 | 64×120×120 |
+| L20 | Conv | L19 | 64×60×60 |
+| L21 | Concat | L20、L16 | 192×60×60 |
+| L22 | C3k2 | L21 | 128×60×60 |
+| L23 | Conv | L22 | 128×30×30 |
+| L24 | Concat | L23、L13 | 384×30×30 |
+| L25 | C3k2 | L24 | 256×30×30 |
+| L26 | Detect | L19、L22、L25 | stride 8、16、32 |
+
+### Baseline 默认加载对照
+
+映射使用官方 `yolo26n.pt`。L0–L10 原位对应，L11–L22 对应 L14–L25，Detect 从 L23 对应 L26。One-to-many 和 one-to-one 都按 P3、P4、P5 原位对应。588 个目标张量逐项与源权重一致，包括 468 个主干和颈部张量、84 个回归分支张量及 36 个分类分支张量。126 个目标张量保留初始化，其中 102 个形状不兼容、18 个属于宽度不同的分类 BN 计数器，6 个属于新 LFP。
+
+| Ultralytics | Baseline 默认加载宽度 | 默认加载与官方权重一致的张量 | 两种加载共同继承且数值一致 |
+|---|---:|---:|---:|
+| 8.4.101 | 64 | 606 | 588 |
+| 8.4.230 | 80 | 696 | 588 |
+
+8.4.101 默认加载额外复制 18 个分类 BN 计数器。这份 checkpoint 中这些计数器均为 0，与显式映射保留的初始值相同。对齐层名后，实际数值差异集中在 24 个重新初始化的分类卷积权重，涉及隐藏层和输出层。在 8.4.230 中，默认加载将三分类 Baseline 的隐藏宽度扩为 80，以复用更多 COCO 分类参数。显式映射在两个版本均保持 64 通道。
+
+| 8.4.101 模型 | 参数量 | GFLOPs @ 960×960 |
+|---|---:|---:|
+| 三分类 Baseline | 2,504,970 | 13.2747 |
+| Baseline + LFP | 2,505,267 | 13.3219 |
+| 增量 | 297 | 0.0472 |
+
+GFLOPs 来自 PyTorch Profiler 对单张 960×960 输入的完整前向，覆盖 profiler 支持的逐元素算子、卷积与矩阵乘法。Ultralytics 的默认 THOP 口径下，Baseline + LFP 为 12.9924 GFLOPs。
+
+实验沿用 Baseline 数据和训练参数，显式设置 `seed=0` 和 `deterministic=true`。首次运行写入 `outputs/yolo/runs/baseline_lfp`，同名目录已存在时会另建目录。
+
+```bash
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp.yaml
+```

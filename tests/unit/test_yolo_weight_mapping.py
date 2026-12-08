@@ -11,6 +11,7 @@ torch = pytest.importorskip("torch")
 
 from yolo_detector.yolo.trainer import ROOT, YOLOTrainer, _sha256, load_yaml
 from yolo_detector.yolo import weight_mapping
+from yolo_detector.yolo.model_loader import load_yolo
 from yolo_detector.yolo.weight_mapping import DETECT_BRANCHES, map_pretrained_weights
 
 
@@ -92,7 +93,53 @@ def test_official_weights_match_and_p2_forward(official_weights):
         assert torch.isfinite(raw[branch]["scores"]).all()
 
 
-@pytest.mark.parametrize("experiment", ["p2_mapped", "p2_lfp"])
+def test_baseline_lfp_compares_with_native_loading(official_weights):
+    from ultralytics.cfg import get_cfg
+    from ultralytics.models.yolo.detect import DetectionTrainer
+    from ultralytics.nn.tasks import load_checkpoint
+
+    config = load_yaml(MAPPED_CONFIG.with_name("baseline_lfp.yaml"))
+    source, _ = load_checkpoint(str(official_weights))
+    trainer = DetectionTrainer.__new__(DetectionTrainer)
+    trainer.args = get_cfg()
+    trainer.data = {"nc": 3, "channels": 3, "names": {0: "Crack", 1: "Spalling", 2: "Water stain"}}
+    baseline = trainer.get_model(cfg=source.yaml, weights=source, verbose=False)
+    target = load_yolo(ROOT / config["model"]).model
+    before = {key: value.clone() for key, value in target.state_dict().items()}
+    report = map_pretrained_weights(source, target, config["weight_mapping"])
+    source_state, baseline_state = source.state_dict(), baseline.state_dict()
+    target_state = target.state_dict()
+    copied = {}
+    for group in report["mappings"]:
+        for entry in group["transferred"]:
+            source_key, target_key = entry["source"], entry["target"]
+            _, index, suffix = source_key.split(".", 2)
+            expected_index = int(index) if int(index) <= 10 else int(index) + 3
+            assert target_key == f"model.{expected_index}.{suffix}"
+            assert source_state[source_key].shape == target_state[target_key].shape
+            assert torch.equal(target_state[target_key], source_state[source_key]), target_key
+            assert torch.equal(target_state[target_key], baseline_state[source_key]), source_key
+            copied[source_key] = target_key
+    copied_targets = set(copied.values())
+    for key in target_state.keys() - copied_targets:
+        assert torch.equal(target_state[key], before[key]), key
+
+    native_only = {
+        key for key in baseline_state.keys() - copied.keys()
+        if key in source_state and torch.equal(baseline_state[key], source_state[key])
+    }
+    assert len(copied) == 588
+    native_width = baseline.model[-1].cv3[0][0][1].conv.out_channels
+    if native_width == 64:
+        assert len(native_only) == 18
+        assert all(key.endswith(".num_batches_tracked") for key in native_only)
+    else:
+        # Newer Ultralytics releases can retain the source's 80-channel classification width.
+        assert native_width == 80 and len(native_only) == 108
+    assert all(key.startswith(("model.23.cv3.", "model.23.one2one_cv3.")) for key in native_only)
+
+
+@pytest.mark.parametrize("experiment", ["p2_mapped", "p2_lfp", "baseline_lfp"])
 def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path, monkeypatch, experiment):
     from ultralytics.engine import model as engine_model
     from ultralytics.models.yolo.detect import DetectionTrainer
@@ -115,10 +162,10 @@ def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path
     apply_mapping = weight_mapping.map_pretrained_weights
 
     def capture_initial_lfp(source, model, mapping):
-        if experiment == "p2_lfp":
-            for index in range(11, 15):
-                for key, value in model.model[index].state_dict().items():
-                    initialized_lfp[f"model.{index}.{key}"] = value.clone()
+        lfp_end = {"p2_lfp": 15, "baseline_lfp": 14}.get(experiment, 11)
+        for index in range(11, lfp_end):
+            for key, value in model.model[index].state_dict().items():
+                initialized_lfp[f"model.{index}.{key}"] = value.clone()
         return apply_mapping(source, model, mapping)
 
     def check_training_model(self):
@@ -132,10 +179,11 @@ def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path
                 assert torch.equal(state[entry["target"]], source_state[entry["source"]]), entry["target"]
         for key, initialized in initialized_lfp.items():
             assert torch.equal(state[key], initialized), key
-        if experiment == "p2_lfp":
-            assert len(initialized_lfp) == 8
+        if experiment in {"p2_lfp", "baseline_lfp"}:
+            expected_lfp, expected_target = (8, 910) if experiment == "p2_lfp" else (6, 714)
+            assert len(initialized_lfp) == expected_lfp
             assert report["summary"]["transferred_tensors"] == 588
-            assert report["summary"]["target_tensors"] == 910
+            assert report["summary"]["target_tensors"] == expected_target
             assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_lfp.keys()
         self.run_callbacks("on_train_start")
         raise InitializationChecked
@@ -151,6 +199,9 @@ def test_training_initialization_keeps_mapped_weights(official_weights, tmp_path
     run_dir = wrapper.model.trainer.save_dir
     metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["seed"] == 0
+    if experiment == "baseline_lfp":
+        resolved = load_yaml(run_dir / "experiment.resolved.yaml")
+        assert resolved["ultralytics_args"]["deterministic"] is True
     report = json.loads((run_dir / metadata["weight_mapping_report"]).read_text(encoding="utf-8"))
     expected_pretrained = {"path": str(official_weights), "sha256": config["weight_mapping"]["source_sha256"]}
     assert report["pretrained_weights"] == metadata["pretrained_weights"] == expected_pretrained

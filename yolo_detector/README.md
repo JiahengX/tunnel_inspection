@@ -31,6 +31,7 @@ python yolo_detector/scripts/train.py
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp.yaml
 ```
 
 `scripts/train.py` uses `configs/experiments/baseline.yaml` by default. CLI

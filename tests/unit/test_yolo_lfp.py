@@ -11,6 +11,8 @@ from yolo_detector.yolo.trainer import ROOT, load_yaml
 
 MODEL = ROOT / "yolo_detector/configs/models/yolo26_p2_lfp.yaml"
 EXPERIMENT = ROOT / "yolo_detector/configs/experiments/p2_lfp.yaml"
+BASELINE_LFP_MODEL = MODEL.with_name("yolo26_lfp.yaml")
+BASELINE_LFP_EXPERIMENT = EXPERIMENT.with_name("baseline_lfp.yaml")
 
 
 @pytest.mark.parametrize("height,width", [(8, 10), (7, 10), (8, 9), (7, 9), (1, 1)])
@@ -137,7 +139,8 @@ def test_lfp_model_full_resolution_and_gradients():
     ]
 
     model.train()
-    raw = model(torch.randn(2, 3, 64, 64))
+    # P5 needs at least two wavelet positions for sigma to affect smoothing.
+    raw = model(torch.randn(2, 3, 128, 128, generator=torch.Generator().manual_seed(0)))
     (raw["one2many"]["boxes"].square().mean() + raw["one2many"]["scores"].square().mean()).backward()
     for layer in layers[11:15]:
         for parameter in layer.parameters():
@@ -156,3 +159,70 @@ def test_lfp_checkpoint_reloads_for_evaluation(tmp_path):
     with torch.inference_mode():
         predictions, _ = model(torch.zeros(1, 3, 64, 64))
     assert torch.isfinite(predictions).all()
+
+
+def test_baseline_lfp_experiment_keeps_baseline_training_settings():
+    baseline = load_yaml(BASELINE_LFP_EXPERIMENT.with_name("baseline.yaml"))
+    lfp = load_yaml(BASELINE_LFP_EXPERIMENT)
+    assert lfp["model"] == str(BASELINE_LFP_MODEL.relative_to(ROOT))
+    assert lfp["data"] == baseline["data"] and lfp["project"] == baseline["project"]
+    assert lfp["name"] == "baseline_lfp" and lfp["exist_ok"] is False
+    assert lfp["train"] == {
+        **baseline["train"], "pretrained": baseline["model"], "seed": 0, "deterministic": True,
+    }
+    assert lfp["weight_mapping"]["layers"] == {
+        **{index: index for index in range(11)},
+        **{index: index + 3 for index in range(11, 23)},
+    }
+    assert lfp["weight_mapping"]["detect"] == {
+        "source_layer": 23, "target_layer": 26, "branches": {0: 0, 1: 1, 2: 2},
+    }
+
+
+def test_baseline_lfp_full_resolution_and_gradients():
+    pytest.importorskip("ultralytics")
+    model = load_yolo(BASELINE_LFP_MODEL).model.eval()
+    layers = model.model
+    assert len(layers) == 27
+    assert [layer.f for layer in layers[:11]] == [-1] * 11
+    assert [layer.f for layer in layers[11:]] == [
+        4, 6, 10, 13, [-1, 12], -1, -1, [-1, 11],
+        -1, -1, [-1, 16], -1, -1, [-1, 13], -1, [19, 22, 25],
+    ]
+    laterals = layers[11:14]
+    assert all(isinstance(layer, LFP) and layer.gate == 0.5 for layer in laterals)
+    assert all(layer.gaussian.sigma.item() == 1.0 and layer.gaussian.sigma.requires_grad for layer in laterals)
+    assert len({layer.gaussian.sigma.data_ptr() for layer in laterals}) == 3
+    assert model.stride.tolist() == [8, 16, 32]
+    for family in (layers[26].cv3, layers[26].one2one_cv3):
+        assert all(branch[0][1].conv.out_channels == 64 for branch in family)
+
+    lateral_shapes = []
+    detect_shapes = []
+    handles = [
+        layer.register_forward_hook(
+            lambda _, inputs, output: lateral_shapes.append((tuple(inputs[0].shape), tuple(output.shape)))
+        )
+        for layer in laterals
+    ]
+    handles.append(layers[26].register_forward_pre_hook(
+        lambda _, inputs: detect_shapes.extend(tuple(feature.shape) for feature in inputs[0])
+    ))
+    with torch.inference_mode():
+        predictions, _ = model(torch.zeros(1, 3, 960, 960))
+    for handle in handles:
+        handle.remove()
+    assert torch.isfinite(predictions).all()
+    assert lateral_shapes == [(shape, shape) for shape in (
+        (1, 128, 120, 120), (1, 128, 60, 60), (1, 256, 30, 30),
+    )]
+    assert detect_shapes == [(1, 64, 120, 120), (1, 128, 60, 60), (1, 256, 30, 30)]
+
+    model.train()
+    generator = torch.Generator().manual_seed(0)
+    raw = model(torch.randn(2, 3, 128, 128, generator=generator))["one2many"]
+    (raw["boxes"].square().mean() + raw["scores"].square().mean()).backward()
+    for layer in laterals:
+        for parameter in layer.parameters():
+            assert parameter.grad is not None and torch.isfinite(parameter.grad).all()
+            assert torch.count_nonzero(parameter.grad)
