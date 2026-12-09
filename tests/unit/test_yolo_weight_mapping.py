@@ -39,6 +39,14 @@ def test_mapped_run_preserves_p2_experiment_settings():
     assert mapped["exist_ok"] is False
 
 
+def test_p2_experiment_names_match_weight_mapping():
+    for path in MAPPED_CONFIG.parent.glob("p2*.yaml"):
+        config = load_yaml(path)
+        assert config["name"] == config["experiment"] == path.stem
+        assert bool(config.get("weight_mapping")) == path.stem.startswith("p2_mapped")
+        assert (ROOT / config["model"]).is_file()
+
+
 def test_official_weights_match_and_p2_forward(official_weights):
     from ultralytics import YOLO
 
@@ -143,8 +151,8 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
 @pytest.mark.parametrize(
     "experiment,lfp_count,expected_target,expected_transfer",
     [
-        ("p2_mapped", 0, 902, 588), ("p2_lfp", 4, 910, 588), ("baseline_lfp", 3, 714, 588),
-        ("p2_lfp_3scale", 3, 908, 588),
+        ("p2_mapped", 0, 902, 588), ("p2_mapped_lfp", 4, 910, 588), ("baseline_lfp", 3, 714, 588),
+        ("p2_mapped_lfp_3scale", 3, 908, 588),
         ("p2_mapped_snake_sfs", 0, 993, 586),
     ],
 )
@@ -218,7 +226,7 @@ def test_training_initialization_keeps_mapped_weights(
     run_dir = wrapper.model.trainer.save_dir
     metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["seed"] == 0
-    if experiment in {"baseline_lfp", "p2_lfp_3scale"} or experiment.endswith("_snake_sfs"):
+    if experiment in {"baseline_lfp", "p2_mapped_lfp_3scale"} or experiment.endswith("_snake_sfs"):
         resolved = load_yaml(run_dir / "experiment.resolved.yaml")
         assert resolved["ultralytics_args"]["deterministic"] is True
     report = json.loads((run_dir / metadata["weight_mapping_report"]).read_text(encoding="utf-8"))

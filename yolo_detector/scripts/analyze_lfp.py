@@ -30,11 +30,11 @@ from ultralytics.data.augment import LetterBox
 from yolo_detector.dataset_config import AUGMENTED_DATA_YAML, SPLITS
 from yolo_detector.yolo.evaluator import _dataset_split, resolve_project_path
 from yolo_detector.yolo.lfp import LFP, haar_dwt
-from yolo_detector.yolo.model_loader import load_yolo
+from yolo_detector.yolo.model_loader import load_yolo, resolve_run_checkpoint
 
 
-DEFAULT_MODEL = Path("outputs/yolo/runs/p2_lfp/weights/best.pt")
-OUTPUT_ROOT = PROJECT_ROOT / "outputs/yolo/analysis/p2_lfp"
+DEFAULT_MODEL = Path("outputs/yolo/runs/p2_mapped_lfp/weights/best.pt")
+OUTPUT_ROOT = PROJECT_ROOT / "outputs/yolo/analysis/p2_mapped_lfp"
 LAYERS = {11: "P2", 12: "P3", 13: "P4", 14: "P5"}
 BANDS = ("LH", "HL", "HH")
 QUANTILES = (1, 5, 25, 50, 75, 90, 95, 99)
@@ -234,7 +234,7 @@ def prepare_image(path: Path, letterbox: LetterBox) -> np.ndarray:
 
 
 def analyze(args: argparse.Namespace) -> dict:
-    model_path = resolve_project_path(args.model)
+    model_path = resolve_run_checkpoint(resolve_project_path(args.model))
     data_path = resolve_project_path(args.data)
     if not model_path.is_file():
         raise FileNotFoundError(f"Missing model checkpoint: {model_path}")

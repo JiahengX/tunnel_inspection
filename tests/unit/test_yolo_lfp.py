@@ -5,14 +5,14 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from yolo_detector.yolo.lfp import LFP, haar_dwt, haar_idwt
-from yolo_detector.yolo.model_loader import load_yolo
+from yolo_detector.yolo.model_loader import HISTORICAL_RUN_NAMES, load_yolo, resolve_run_checkpoint
 from yolo_detector.yolo.trainer import ROOT, load_yaml
 
 
-MODEL = ROOT / "yolo_detector/configs/models/yolo26_p2_lfp.yaml"
-EXPERIMENT = ROOT / "yolo_detector/configs/experiments/p2_lfp.yaml"
-P2_LFP_3SCALE_MODEL = MODEL.with_name("yolo26_p2_lfp_3scale.yaml")
-P2_LFP_3SCALE_EXPERIMENT = EXPERIMENT.with_name("p2_lfp_3scale.yaml")
+MODEL = ROOT / "yolo_detector/configs/models/yolo26_p2_mapped_lfp.yaml"
+EXPERIMENT = ROOT / "yolo_detector/configs/experiments/p2_mapped_lfp.yaml"
+P2_MAPPED_LFP_3SCALE_MODEL = MODEL.with_name("yolo26_p2_mapped_lfp_3scale.yaml")
+P2_MAPPED_LFP_3SCALE_EXPERIMENT = EXPERIMENT.with_name("p2_mapped_lfp_3scale.yaml")
 BASELINE_LFP_MODEL = MODEL.with_name("yolo26_lfp.yaml")
 BASELINE_LFP_EXPERIMENT = EXPERIMENT.with_name("baseline_lfp.yaml")
 
@@ -85,7 +85,8 @@ def test_lfp_autocast_and_gradients_on_odd_shape(device):
 def test_lfp_experiment_matches_p2_mapped():
     mapped = load_yaml(EXPERIMENT.with_name("p2_mapped.yaml"))
     lfp = load_yaml(EXPERIMENT)
-    assert lfp["name"] == "p2_lfp" and lfp["exist_ok"] is False
+    assert lfp["name"] == "p2_mapped_lfp" and lfp["exist_ok"] is False
+    assert lfp["model"] == str(MODEL.relative_to(ROOT))
     assert lfp["data"] == mapped["data"]
     assert lfp["train"] == {"seed": 0, **mapped["train"]}
     assert lfp["weight_mapping"]["source_sha256"] == mapped["weight_mapping"]["source_sha256"]
@@ -104,7 +105,7 @@ def test_lfp_experiment_matches_p2_mapped():
 
 def test_three_scale_lfp_only_removes_p2_purification():
     parent = load_yaml(MODEL)
-    three_scale = load_yaml(P2_LFP_3SCALE_MODEL)
+    three_scale = load_yaml(P2_MAPPED_LFP_3SCALE_MODEL)
     assert {key: value for key, value in parent.items() if key != "head"} == {
         key: value for key, value in three_scale.items() if key != "head"
     }
@@ -123,12 +124,12 @@ def test_three_scale_lfp_only_removes_p2_purification():
     assert three_scale["head"][21 - 11] == [[-1, 2], 1, "Concat", [1]]
 
 
-def test_three_scale_lfp_reuses_p2_lfp_training_and_checkpoint():
+def test_three_scale_lfp_reuses_p2_mapped_lfp_training_and_checkpoint():
     parent = load_yaml(EXPERIMENT)
-    three_scale = load_yaml(P2_LFP_3SCALE_EXPERIMENT)
-    assert three_scale["model"] == str(P2_LFP_3SCALE_MODEL.relative_to(ROOT))
+    three_scale = load_yaml(P2_MAPPED_LFP_3SCALE_EXPERIMENT)
+    assert three_scale["model"] == str(P2_MAPPED_LFP_3SCALE_MODEL.relative_to(ROOT))
     assert three_scale["data"] == parent["data"] and three_scale["project"] == parent["project"]
-    assert three_scale["name"] == "p2_lfp_3scale" and three_scale["exist_ok"] is False
+    assert three_scale["name"] == "p2_mapped_lfp_3scale" and three_scale["exist_ok"] is False
     assert three_scale["train"] == {**parent["train"], "deterministic": True}
     assert three_scale["weight_mapping"]["source_sha256"] == parent["weight_mapping"]["source_sha256"]
     assert three_scale["weight_mapping"]["layers"] == {
@@ -141,11 +142,35 @@ def test_three_scale_lfp_reuses_p2_lfp_training_and_checkpoint():
     }
 
 
+@pytest.mark.parametrize("model_config", [MODEL, P2_MAPPED_LFP_3SCALE_MODEL])
+def test_renamed_lfp_checkpoint_loads_from_historical_run(tmp_path, model_config):
+    pytest.importorskip("ultralytics")
+    current_name = model_config.stem.removeprefix("yolo26_")
+    historical_name = HISTORICAL_RUN_NAMES[current_name]
+    old_yaml = tmp_path / f"yolo26_{historical_name}.yaml"
+    old_yaml.write_bytes(model_config.read_bytes())
+    historical = tmp_path / historical_name / "weights" / "best.pt"
+    historical.parent.mkdir(parents=True)
+    model = load_yolo(old_yaml)
+    model.save(historical)
+    old_yaml.unlink()
+
+    current = tmp_path / current_name / "weights" / historical.name
+    assert resolve_run_checkpoint(current) == historical
+    assert resolve_run_checkpoint(current.with_name("last.pt")) == current.with_name("last.pt")
+    assert load_yolo(current).model.stride.tolist() == [4, 8, 16, 32]
+
+    current.parent.mkdir(parents=True)
+    current.touch()
+    assert resolve_run_checkpoint(current) == current
+    assert resolve_run_checkpoint(historical) == historical
+
+
 @pytest.mark.parametrize(
     "model_path,lateral_sources,detect_inputs",
     [
         (MODEL, [2, 4, 6, 10], [23, 26, 29, 32]),
-        (P2_LFP_3SCALE_MODEL, [4, 6, 10], [22, 25, 28, 31]),
+        (P2_MAPPED_LFP_3SCALE_MODEL, [4, 6, 10], [22, 25, 28, 31]),
     ],
     ids=["four-lfp-laterals", "three-lfp-laterals"],
 )

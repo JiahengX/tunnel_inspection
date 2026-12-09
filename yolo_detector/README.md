@@ -28,11 +28,10 @@ Train:
 
 ```bash
 python yolo_detector/scripts/train.py
-python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs.yaml
-python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp.yaml
-python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp_3scale.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_3scale.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp.yaml
 ```
 
@@ -47,22 +46,37 @@ initialized from those rules, and the run saves `weight_mapping.json` alongside
 `metadata.json`. The mapped CLI run uses one training device and creates a new
 run directory if `p2_mapped` already exists.
 
+`p2` is the historical experiment with Ultralytics' default weight loading.
+It shares `yolo26_p2.yaml` with `p2_mapped`. Use `p2_mapped` or a validated
+derivative as the reference for new P2 modules.
+
+| Current experiment | Historical run directory under `outputs/yolo/runs` |
+|---|---|
+| `p2_mapped_lfp` | `p2_lfp` |
+| `p2_mapped_lfp_3scale` | `p2_lfp_3scale` |
+
+Training uses the current names for new runs. Evaluation, confidence sweeps,
+and LFP analysis prefer a checkpoint at the requested path and fall back to
+the matching historical directory when the requested checkpoint is absent.
+Pass the historical path explicitly to select it when both versions exist.
+Use the current experiment name as the sweep label to align plots and tables.
+
 `p2_mapped_snake_sfs` pairs with `p2_mapped` using the same official checkpoint
 and training settings. It replaces all three top-down FPN fusions with Snake-SFS
 and writes to its own run directory. See the [network and validation notes](../docs/yolo26/yolo_detector_modification_plan.md#7-p2-mapped--snake-sfs).
 
 The LFP experiment uses the same pretrained checkpoint and training settings
 with four independent Haar-based purification layers. Use the project training
-script to register the custom YAML layer. See the [LFP experiment notes](../docs/yolo26/yolo_detector_modification_plan.md#5-p2--lfp) for the full layer table and verification results.
+script to register the custom YAML layer. See the [LFP experiment notes](../docs/yolo26/yolo_detector_modification_plan.md#5-p2-mapped--lfp) for the full layer table and verification results.
 
-`p2_lfp_3scale` retains all four Detect inputs and applies LFP only to the
+`p2_mapped_lfp_3scale` retains all four Detect inputs and applies LFP only to the
 P3–P5 laterals. It uses the raw P2 lateral from backbone layer L2.
 
 Predict:
 
 ```bash
 python yolo_detector/scripts/predict.py \
-  --model outputs/yolo/runs/p2/weights/best.pt \
+  --model outputs/yolo/runs/p2_mapped/weights/best.pt \
   --input data/current/data \
   --output_dir outputs/yolo/predict
 ```
@@ -81,7 +95,7 @@ python yolo_detector/scripts/evaluate.py \
 python yolo_detector/scripts/eval_conf_sweep.py \
   --model baseline baseline/weights/best.pt \
   --model p2_mapped p2_mapped/weights/best.pt \
-  --model p2_lfp_3scale p2_lfp_3scale/weights/best.pt \
+  --model p2_mapped_lfp_3scale p2_mapped_lfp_3scale/weights/best.pt \
   --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
 ```
 

@@ -12,14 +12,14 @@ E2 在 YOLO26n 的 P3/P4/P5 检测基础上增加 P2 高分辨率分支，以改
 
 E0 Baseline 使用 `yolo_detector/configs/experiments/baseline.yaml`，默认输入尺寸为 960，运行目录为 `outputs/yolo/runs/baseline`。
 
-E2 P2 的配置如下。
+E2 `p2` 是历史实验，沿用 Ultralytics 默认的预训练加载方式。配置如下。
 
 - 实验配置为 `yolo_detector/configs/experiments/p2.yaml`。
 - 模型结构为 `yolo_detector/configs/models/yolo26_p2.yaml`。
 - 训练使用 `data/derived/yolo/augmented/data.yaml` 和预训练权重 `checkpoints/weights/yolo26n.pt`。
 - 默认训练 100 轮，batch size 为 16，输入尺寸为 960，运行目录为 `outputs/yolo/runs/p2`。
 
-`p2_mapped.yaml` 复用相同模型、数据和训练设置，通过 `weight_mapping.layers` 指定主干和颈部层的映射，通过 `weight_mapping.detect` 按步幅指定 Detect 分支的映射。迁移在训练模型构建时完成，新层与不兼容张量保留初始化值。运行报告为 `outputs/yolo/runs/p2_mapped/weight_mapping.json`。
+`p2_mapped.yaml` 复用相同模型、数据和训练设置，通过 `weight_mapping.layers` 指定主干和颈部层的映射，通过 `weight_mapping.detect` 按步幅指定 Detect 分支的映射。迁移在训练模型构建时完成，新层与不兼容张量保留初始化值。运行报告为 `outputs/yolo/runs/p2_mapped/weight_mapping.json`。后续 P2 模块实验以 `p2_mapped` 或其已验证有效的衍生实验为基准。
 
 两个实验共用三分类增强数据。生成流程从 `data/current/data` 读取原始标注，按 `data/current/splits` 中的固定划分转换，再仅对训练集增强。生成命令见 [YOLO Detector](../../yolo_detector/README.md#prepare-the-dataset)。
 
@@ -27,7 +27,6 @@ E2 P2 的配置如下。
 
 ```bash
 python yolo_detector/scripts/train.py
-python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
 ```
 
@@ -77,7 +76,9 @@ python yolo_detector/scripts/evaluate.py \
 
 实验名称只用于阅读，不能代替上述元数据。恢复实验时不应依赖“记得当时用了什么参数”。
 
-## 5. P2 + LFP
+## 5. P2 mapped + LFP
+
+四尺度实验为 `p2_mapped_lfp`，三尺度消融为 `p2_mapped_lfp_3scale`，两者均使用显式预训练权重映射。历史 run 目录分别为 `p2_lfp` 和 `p2_lfp_3scale`，其中的 checkpoint、日志及评估文件保留原路径。使用新名称指定 checkpoint 时，缺少对应文件会回退到同名文件的历史路径。需复用历史消融结果时，可以显式指定原 checkpoint 路径。新特征统计输出写入 `outputs/yolo/analysis/p2_mapped_lfp/`。
 
 LFP 对每条侧向特征做单层 Haar 分解，用 LL 的通道均值和最大值生成空间注意力，对 LH、HL、HH 加权，再对幅值低于 0.5 的加权系数选用高斯滤波结果。空间注意力使用无偏置的 7×7 卷积。高斯核为 3×3，初始 sigma 为 1.0，边缘采用官方实现的复制填充。Haar 边界采用零填充。[论文 §3.1](https://arxiv.org/html/2508.06878#S3.SS1) · [官方源码](https://github.com/mengduann/NS-FPN/blob/main/model/NS_FPN.py)
 
@@ -134,8 +135,8 @@ LFP 对每条侧向特征做单层 Haar 分解，用 LL 的通道均值和最大
 
 | 模型 | 参数量 | GFLOPs @ 960×960 |
 |---|---:|---:|
-| YOLO26n + P2 | 2,516,504 | 16.9596 |
-| YOLO26n + P2 + LFP | 2,516,900 | 17.0769 |
+| `p2_mapped` | 2,516,504 | 16.9596 |
+| `p2_mapped_lfp` | 2,516,900 | 17.0769 |
 | 增量 | 396 | 0.1173 |
 
 GFLOPs 使用 PyTorch Profiler 对 batch=1 的完整 960×960 输入前向计数，覆盖卷积、矩阵乘法及 profiler 支持的逐元素算子。Ultralytics 默认 `get_flops` 使用 THOP 和步幅外推，本模型在该口径下为 16.8890 GFLOPs。
@@ -143,10 +144,11 @@ GFLOPs 使用 PyTorch Profiler 对 batch=1 的完整 960×960 输入前向计数
 Ultralytics 8.4.101 下验证了小波重建、PyWavelets 子带对照、CPU AMP、四层 LFP 梯度、960×960 四尺度前向、检查点重载和训练初始化后的官方权重一致性。本地没有 CUDA 设备，CUDA AMP 测试跳过。
 
 ```bash
-python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_3scale.yaml
 
 python yolo_detector/scripts/evaluate.py \
-  --model outputs/yolo/runs/p2_lfp/weights/best.pt \
+  --model outputs/yolo/runs/p2_mapped_lfp/weights/best.pt \
   --data data/derived/yolo/augmented/data.yaml \
   --split val
 ```

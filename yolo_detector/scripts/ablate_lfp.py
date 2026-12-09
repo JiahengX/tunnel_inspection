@@ -22,9 +22,10 @@ if str(PROJECT_ROOT) not in sys.path:
 from yolo_detector.dataset_config import AUGMENTED_DATA_YAML, CLASS_NAMES, SPLITS
 from yolo_detector.yolo.evaluator import YOLOEvaluator, load_yaml, resolve_project_path
 from yolo_detector.yolo.lfp import LFP
+from yolo_detector.yolo.model_loader import resolve_run_checkpoint
 
 
-DEFAULT_MODEL = Path("outputs/yolo/runs/p2_lfp/weights/best.pt")
+DEFAULT_MODEL = Path("outputs/yolo/runs/p2_mapped_lfp/weights/best.pt")
 PREDICT_CONFIG = PROJECT_ROOT / "yolo_detector/configs/predict.yaml"
 OUTPUT_ROOT = PROJECT_ROOT / "outputs/yolo/analysis/lfp_ablation"
 GROUPS = ("original", "no_gaussian", "no_attention", "bypass_p2", "bypass_p5", "bypass_all")
@@ -242,7 +243,7 @@ def main() -> None:
     from ultralytics import __version__
 
     args = parse_args()
-    model = resolve_project_path(args.model).resolve()
+    model = resolve_run_checkpoint(resolve_project_path(args.model)).resolve()
     data = resolve_project_path(args.data).resolve()
     if model.suffix.lower() != ".pt":
         raise ValueError("--model must point to a trained .pt checkpoint")

@@ -4,6 +4,24 @@ from copy import deepcopy
 from pathlib import Path
 from types import FunctionType
 
+HISTORICAL_RUN_NAMES = {
+    "p2_mapped_lfp": "p2_lfp",
+    "p2_mapped_lfp_3scale": "p2_lfp_3scale",
+}
+
+
+def resolve_run_checkpoint(path: Path) -> Path:
+    """Prefer the requested checkpoint and fall back to a renamed run's historical directory."""
+    if path.suffix.lower() != ".pt" or path.parent.name != "weights" or path.is_file():
+        return path
+    run_dir = path.parent.parent
+    historical_name = HISTORICAL_RUN_NAMES.get(run_dir.name)
+    if historical_name is not None:
+        historical_path = run_dir.with_name(historical_name) / "weights" / path.name
+        if historical_path.is_file():
+            return historical_path
+    return path
+
 
 def _register_snake_sfs_parser(tasks, snake_sfs) -> None:
     original = tasks.parse_model
@@ -46,4 +64,6 @@ def load_yolo(model_path: str | Path):
 
         tasks.LFP = LFP  # The native parser treats LFP as a channel-preserving layer.
         _register_snake_sfs_parser(tasks, SnakeSFS)
-    return YOLO(str(model_path))
+    checkpoint = Path(model_path)
+    resolved = resolve_run_checkpoint(checkpoint)
+    return YOLO(str(model_path) if resolved == checkpoint else str(resolved))

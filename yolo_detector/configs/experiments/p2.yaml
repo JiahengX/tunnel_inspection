@@ -1,3 +1,4 @@
+# Historical P2 experiment using Ultralytics' default pretrained loading.
 schema_version: 1
 experiment: p2
 

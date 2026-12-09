@@ -1,11 +1,11 @@
 schema_version: 1
-experiment: p2_lfp
+experiment: p2_mapped_lfp_3scale
 
-model: yolo_detector/configs/models/yolo26_p2_lfp.yaml
+model: yolo_detector/configs/models/yolo26_p2_mapped_lfp_3scale.yaml
 data: data/derived/yolo/augmented/data.yaml
 
 project: outputs/yolo/runs
-name: p2_lfp
+name: p2_mapped_lfp_3scale
 exist_ok: false
 
 weight_mapping:
@@ -22,24 +22,25 @@ weight_mapping:
     8: 8
     9: 9
     10: 10
-    11: 15
-    12: 16
-    13: 17
-    14: 18
-    15: 19
-    16: 20
-    17: 27
-    19: 29
-    20: 30
-    22: 32
+    11: 14
+    12: 15
+    13: 16
+    14: 17
+    15: 18
+    16: 19
+    17: 26
+    19: 28
+    20: 29
+    22: 31
   detect:
     source_layer: 23
-    target_layer: 33
+    target_layer: 32
     branches: {0: 1, 1: 2, 2: 3}
 
 train:
   epochs: 100
   seed: 0
+  deterministic: true
   batch: 16
   imgsz: 960
   device: cuda:0

@@ -28,6 +28,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from yolo_detector.dataset_config import AUGMENTED_DATA_YAML, CLASS_NAMES, SPLITS  # noqa: E402
 from yolo_detector.yolo.evaluator import YOLOEvaluator, _dataset_split, _label_path, load_yaml  # noqa: E402
+from yolo_detector.yolo.model_loader import resolve_run_checkpoint  # noqa: E402
 from yolo_detector.yolo.recall_sweep import (  # noqa: E402
     CLASS_PREFIXES, ImageDetections, evaluate_threshold, recall_at_budgets,
 )
@@ -234,7 +235,7 @@ def main() -> None:
     if class_names != dict(enumerate(CLASS_NAMES)) or not image_paths:
         raise ValueError(f"Expected a non-empty split with dataset categories {CLASS_NAMES} in class-ID order")
     models_root = resolve_path(args.models_root)
-    models = {label: resolve_path(path, models_root) for label, path in args.models}
+    models = {label: resolve_run_checkpoint(resolve_path(path, models_root)).resolve() for label, path in args.models}
     for path in models.values():
         if not path.is_file():
             raise FileNotFoundError(f"Model weights not found: {path}")
