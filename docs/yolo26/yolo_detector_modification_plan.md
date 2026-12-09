@@ -214,93 +214,15 @@ GFLOPs 来自 PyTorch Profiler 对单张 960×960 输入的完整前向，覆盖
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp.yaml
 ```
 
-## 7. Baseline + SFS 与 Baseline + LFP + SFS
+## 7. Snake-SFS
 
-两个实验使用官方三尺度 YOLO26n 的 Backbone、PAN 和 Detect。SFS 替换两处 FPN 的上采样加拼接，后续 C3k2 输出宽度保持原配置。第一条路径使用 P4 作 Query、P5 作 Key/Value，第二条路径使用 P3 作 Query、经前一级 SFS 和 C3k2 融合的 P4 作 Key/Value。联合实验的三个侧向 LFP 保留原有设置，净化后的 P5 同时供第一处 SFS 和 PAN 的 P5 拼接。[论文 §3.2](https://arxiv.org/html/2508.06878#S3.SS2) · [官方 NS-FPN 接线](https://github.com/mengduann/NS-FPN/blob/main/model/NS_FPN.py#L228-L247)
-
-### SFS 内部计算
-
-1. 第一处 SFS 将 256 通道的 Key/Value 用 1×1 卷积投影为 128 通道。第二处的两路均为 128 通道。Query 与 Key 分别经 3×3 Conv、BN、ReLU，展平并各自做 LayerNorm。
-2. 默认使用 8 heads、每 head 4 个采样点、1 个 Key 特征层。固定 buffer 依据 head 相位和半径 (1+k) 生成螺旋，叠加初始为 0 的可训练 `shared_offsets_residual`。同一 head 的偏移由所有 Query 共享。
-3. 以 Query 像素中心 `((x+0.5)/Wq, (y+0.5)/Hq)` 为参考，偏移的 x、y 分量分别除以 Key 的宽、高。Query 的线性层生成逐采样点权重，在每个 head 内做 Softmax。
-4. Key 经 Value Projection。按 head 使用双线性 `grid_sample`，采用零填充、`align_corners=False`。对各采样值加权求和，再经 Output Projection 得到 `attn`。最终采用官方源码的 `query + query * attn`，做 LayerNorm 后恢复空间形状。
-
-论文公式 (10) 写成残差加法，公开实现使用乘法调制后残差相加，本项目沿用公开实现。项目使用单层 PyTorch 采样，默认按 1024 个 Query 分块，训练时对超出一块的采样中间值做反向重算。AMP 下坐标、权重归一化和采样使用 FP32。采样参考文件注明 Deformable DETR 的 SenseTime 2020 版权与 Apache-2.0 许可，项目模块保留该声明和 NS-FPN 引用。[官方 SFS 模块](https://github.com/mengduann/NS-FPN/blob/main/model/diff_cross_attns.py) · [官方注意力](https://github.com/mengduann/NS-FPN/blob/main/SFS_MSDeformAttn/ops/modules/ms_deform_attn.py) · [官方采样参考](https://github.com/mengduann/NS-FPN/blob/main/SFS_MSDeformAttn/ops/functions/ms_deform_attn_func.py) · [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
-
-YAML 的 SFS 输入顺序为 `[Key/Value, Query]`，输出继承 Query 宽度。注册器在 SFS 配置中复用 Ultralytics 原生多输入通道分支，并按当前 scale 将 YAML 名义通道转换为实际通道。使用项目 CLI 加载配置。
-
-### 两组完整层索引
-
-形状为 960×960 输入下的 C×H×W。SFS 行的输入顺序为 Key/Value、Query。
-
-| 模块 | SFS 层 | SFS 输入 | LFP + SFS 层 | LFP + SFS 输入 | 输出 |
-|---|---:|---|---:|---|---|
-| Conv | 0 | 图像 | 0 | 图像 | 16×480×480 |
-| Conv | 1 | 0 | 1 | 0 | 32×240×240 |
-| C3k2 | 2 | 1 | 2 | 1 | 64×240×240 |
-| Conv | 3 | 2 | 3 | 2 | 64×120×120 |
-| C3k2 | 4 | 3 | 4 | 3 | 128×120×120 |
-| Conv | 5 | 4 | 5 | 4 | 128×60×60 |
-| C3k2 | 6 | 5 | 6 | 5 | 128×60×60 |
-| Conv | 7 | 6 | 7 | 6 | 256×30×30 |
-| C3k2 | 8 | 7 | 8 | 7 | 256×30×30 |
-| SPPF | 9 | 8 | 9 | 8 | 256×30×30 |
-| C2PSA | 10 | 9 | 10 | 9 | 256×30×30 |
-| LFP | — | — | 11 | 4 | 128×120×120 |
-| LFP | — | — | 12 | 6 | 128×60×60 |
-| LFP | — | — | 13 | 10 | 256×30×30 |
-| SFS | 11 | 10、6 | 14 | 13、12 | 128×60×60 |
-| C3k2 | 12 | 11 | 15 | 14 | 128×60×60 |
-| SFS | 13 | 12、4 | 16 | 15、11 | 128×120×120 |
-| C3k2 | 14 | 13 | 17 | 16 | 64×120×120 |
-| Conv | 15 | 14 | 18 | 17 | 64×60×60 |
-| Concat | 16 | 15、12 | 19 | 18、15 | 192×60×60 |
-| C3k2 | 17 | 16 | 20 | 19 | 128×60×60 |
-| Conv | 18 | 17 | 21 | 20 | 128×30×30 |
-| Concat | 19 | 18、10 | 22 | 21、13 | 384×30×30 |
-| C3k2 | 20 | 19 | 23 | 22 | 256×30×30 |
-| Detect | 21 | 14、17、20 | 24 | 17、20、23 | stride 8、16、32 |
-
-### 权重迁移、复杂度与测试
-
-两组使用同一个官方 `checkpoints/weights/yolo26n.pt`。共享的 Backbone 原位映射。源 L13、L16–L22 对应 SFS 模型的 L12、L14–L20，并对应联合模型的 L15、L17–L23。源 Detect L23 对应 L21 或 L24，P3–P5 在两套头内按原分支索引迁移。两组均迁移 586 个张量，其中参数 298 个、缓冲区 288 个。源 L13、L16 的 `cv1.conv.weight` 因输入通道分别由 384、256 变为 128 而跳过。两个新 SFS 及其投影独立初始化。
-
-| 模型 | 迁移 / 目标张量 | 参数量 | Profiler GFLOPs | 补计采样运算的 GFLOPs |
-|---|---:|---:|---:|---:|
-| 三分类 Baseline | — | 2,504,970 | 13.2747 | 13.2747 |
-| Baseline + LFP | 588 / 714 | 2,505,267 | 13.3219 | 13.3219 |
-| Baseline + SFS | 586 / 765 | 3,164,106 | 20.3971 | 20.4685 |
-| Baseline + LFP + SFS | 586 / 771 | 3,164,403 | 20.4443 | 20.5157 |
-
-GFLOPs 使用 8.4.101、batch=1、完整 960×960 前向记录。补计值在 profiler 结果上为每个采样标量加 7 次双线性运算，并为每个四点加权和加 3 次归约加法，未计插值系数构造。两个 SFS 在 batch=16 下若不分块，P4、P3 单处 FP32 采样值张量分别为 112.5、450 MiB。1024 Query 分块把单个采样值张量上限降为 32 MiB，单块网格上限 4 MiB。加权乘积可能再占同样的 32 MiB。数值是张量容量估算，GPU 总峰值还包含激活、分块输出、梯度和框架工作区。
-
-Ultralytics 8.4.101 下 39 项测试通过，覆盖非方形采样图、点权重与坐标梯度、CPU BF16 AMP、两组的 960×960 前向、整网反传、官方权重初始化和 Checkpoint 重载。另用临时数据验证了 Eval 和 Recall Sweep。直接调用官方 PyTorch 采样参考做 FP64 对照，输出最大绝对误差为 0，坐标、偏移等梯度的最大绝对误差为 2.84×10⁻¹⁴。两项 CUDA AMP 测试因本机无 CUDA 跳过。CUDA 的 `grid_sample` 反向可能存在 PyTorch 算子级非确定性，实验仍保留 Baseline 的 `deterministic=true`。
-
-### AutoDL 命令
-
-```bash
-python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_sfs.yaml
-python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp_sfs.yaml
-
-python yolo_detector/scripts/evaluate.py --model outputs/yolo/runs/baseline_sfs/weights/best.pt --split val
-python yolo_detector/scripts/evaluate.py --model outputs/yolo/runs/baseline_lfp_sfs/weights/best.pt --split val
-
-python yolo_detector/scripts/eval_conf_sweep.py \
-  --model baseline baseline/weights/best.pt \
-  --model baseline_lfp baseline_lfp/weights/best.pt \
-  --model baseline_sfs baseline_sfs/weights/best.pt \
-  --model baseline_lfp_sfs baseline_lfp_sfs/weights/best.pt
-```
-
-## 8. Snake-SFS
-
-`baseline_snake_sfs` 和 `baseline_lfp_snake_sfs` 沿用对应 SFS 实验的三尺度接线、通道、训练参数和官方权重映射。两处 FPN 融合使用 `SnakeSFS`，原实验配置和 checkpoint 继续通过 `SFS` 复现。现有 Query、Key/Value、逐点 Softmax、输出投影和融合公式与两种采样方式共用。蛇形路径采用 DSConv 从中心向两侧累积有界位移的规则。[DSConv 论文 §3.1](https://openaccess.thecvf.com/content/ICCV2023/html/Qi_Dynamic_Snake_Convolution_Based_on_Topological_Geometric_Constraints_for_Tubular_ICCV_2023_paper.html)
+`baseline_snake_sfs` 和 `baseline_lfp_snake_sfs` 在 YOLO26n 的两条 FPN 自顶向下路径上使用 Snake-SFS。P4 查询 P5，P3 查询已经融合的 P4。联合实验先净化三个侧向特征，净化后的 P5 同时进入 FPN 和 PAN。两个实验共用 Query、Key/Value 投影、逐点 Softmax 和输出融合公式。蛇形路径采用 DSConv 从中心向两侧累积有界位移的规则。[DSConv 论文 §3.1](https://openaccess.thecvf.com/content/ICCV2023/html/Qi_Dynamic_Snake_Convolution_Based_on_Topological_Geometric_Constraints_for_Tubular_ICCV_2023_paper.html)
 
 ### 坐标与张量
 
 每个 head 有单位切向量 `t=(cos θ, sin θ)` 和法向量 `n=(-sin θ, cos θ)`，默认角度按 `0°, 45°, 90°, 135°` 循环。Query 展平为 `B×Q×C`。零初始化的线性层为每个 Query 和 head 独立预测 `P−1` 条边的法向步长，输出为 `B×Q×heads×(P−1)`。Tanh 将每步限制在 ±`max_step_offset`。从固定中心分别向左、右累积，得到 `B×Q×heads×P` 的法向位移。
 
-将位移加到等距直线上的各点，形成 `B×Q×heads×P×2` 的 Key 像素偏移。x、y 分别除以 Key 宽和高，再加归一化的 Query 像素中心。双线性采样和越界零填充沿用 SFS。中心点始终锚定，切向间距固定，法向相邻步长有界。采样的加权结果恢复为 `B×Q×C`，输出恢复为 `B×C×Hq×Wq`。默认 5 点使中心两侧各有两个点。偶数配置以 `(P−1)//2` 为锚，保留中心实采样点。
+将位移加到等距直线上的各点，形成 `B×Q×heads×P×2` 的 Key 像素偏移。x、y 分别除以 Key 宽和高，再加归一化的 Query 像素中心。双线性采样采用越界零填充。中心点始终锚定，切向间距固定，法向相邻步长有界。采样的加权结果恢复为 `B×Q×C`，输出恢复为 `B×C×Hq×Wq`。默认 5 点使中心两侧各有两个点。偶数配置以 `(P−1)//2` 为锚，保留中心实采样点。
 
 ![八个 Head 的零偏移和合成 Query 轨迹](figures/snake_sfs_trajectories.png)
 
@@ -316,18 +238,48 @@ python yolo_detector/scripts/eval_conf_sweep.py \
 | `max_step_offset` | 1.0，单位为 Key 像素，设 0 时固定为直线 |
 | `chunk_size` | 1024 个 Query |
 
+### 两组完整层索引
+
+形状为 960×960 输入下的 C×H×W。Snake-SFS 行的输入顺序为 Key/Value、Query。
+
+| 模块 | Snake-SFS 层 | Snake-SFS 输入 | LFP + Snake-SFS 层 | LFP + Snake-SFS 输入 | 输出 |
+|---|---:|---|---:|---|---|
+| Conv | 0 | 图像 | 0 | 图像 | 16×480×480 |
+| Conv | 1 | 0 | 1 | 0 | 32×240×240 |
+| C3k2 | 2 | 1 | 2 | 1 | 64×240×240 |
+| Conv | 3 | 2 | 3 | 2 | 64×120×120 |
+| C3k2 | 4 | 3 | 4 | 3 | 128×120×120 |
+| Conv | 5 | 4 | 5 | 4 | 128×60×60 |
+| C3k2 | 6 | 5 | 6 | 5 | 128×60×60 |
+| Conv | 7 | 6 | 7 | 6 | 256×30×30 |
+| C3k2 | 8 | 7 | 8 | 7 | 256×30×30 |
+| SPPF | 9 | 8 | 9 | 8 | 256×30×30 |
+| C2PSA | 10 | 9 | 10 | 9 | 256×30×30 |
+| LFP | — | — | 11 | 4 | 128×120×120 |
+| LFP | — | — | 12 | 6 | 128×60×60 |
+| LFP | — | — | 13 | 10 | 256×30×30 |
+| Snake-SFS | 11 | 10、6 | 14 | 13、12 | 128×60×60 |
+| C3k2 | 12 | 11 | 15 | 14 | 128×60×60 |
+| Snake-SFS | 13 | 12、4 | 16 | 15、11 | 128×120×120 |
+| C3k2 | 14 | 13 | 17 | 16 | 64×120×120 |
+| Conv | 15 | 14 | 18 | 17 | 64×60×60 |
+| Concat | 16 | 15、12 | 19 | 18、15 | 192×60×60 |
+| C3k2 | 17 | 16 | 20 | 19 | 128×60×60 |
+| Conv | 18 | 17 | 21 | 20 | 128×30×30 |
+| Concat | 19 | 18、10 | 22 | 21、13 | 384×30×30 |
+| C3k2 | 20 | 19 | 23 | 22 | 256×30×30 |
+| Detect | 21 | 14、17、20 | 24 | 17、20、23 | stride 8、16、32 |
+
 ### 开销和验证
 
 | 实验 | 参数量 | Profiler GFLOPs @ 960×960 |
 |---|---:|---:|
-| `baseline_sfs` | 3,164,106 | 20.3971 |
 | `baseline_snake_sfs` | 3,174,298 | 20.5853 |
-| `baseline_lfp_sfs` | 3,164,403 | 20.4443 |
 | `baseline_lfp_snake_sfs` | 3,174,595 | 20.6325 |
 
 数据来自 Ultralytics 8.4.101、batch=1 的完整 CPU 前向。Profiler 未包含 `grid_sample` 的双线性算术成本。默认 5 点时，补计每点 7 次插值运算和各点归约约为 0.0899 GFLOPs。batch=16、1024 Query 分块时，单块 FP32 采样值张量为 40 MiB，采样网格为 5 MiB，步长预测张量为 2 MiB。P3 不分块时，仅采样值张量为 562.5 MiB。以上为单张量容量估算。训练时沿用分块重算，GPU 总峰值需要在目标机器实测。
 
-测试覆盖零偏移、中心锚、同方向 head 的独立预测、矩形特征的坐标归一化与边界采样、分块前向、CPU BF16 AMP 反传、整网前向与反向、checkpoint 恢复和权重初始化。两个实验分别迁移 586/769 与 586/775 个张量。训练参数、FPN/PAN 和 Detect 接线与对应的 SFS 实验一致。裂缝检测收益仍待后续训练与评估。
+测试覆盖零偏移、中心锚、同方向 head 的独立预测、矩形特征的坐标归一化与边界采样、分块前向、CPU BF16 AMP 反传、整网前向与反向、checkpoint 恢复和权重初始化。两个实验分别迁移 586/769 与 586/775 个张量。两组沿用 Baseline 的训练参数和官方 YOLO26n 权重，Detect 步幅为 8、16、32。裂缝检测收益仍待后续训练与评估。
 
 ```bash
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_snake_sfs.yaml

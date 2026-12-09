@@ -1,4 +1,4 @@
-"""Single-level spiral and dynamic snake sampling for the YOLO FPN.
+"""Single-level dynamic snake sampling for the YOLO FPN.
 
 Implements NS-FPN §3.2 and the released `diff_cross_attns.py` fusion:
 https://github.com/mengduann/NS-FPN/blob/main/model/diff_cross_attns.py
@@ -22,19 +22,6 @@ from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint
 
 
-def generate_structured_grid(
-    n_heads: int, n_points: int, n_levels: int = 1,
-    base_radius: float = 1.0, radius_step: float = 1.0,
-) -> Tensor:
-    """Return Cartesian (x, y) offsets in Key pixels, indexed by head, level and point."""
-    heads = torch.arange(n_heads, dtype=torch.float64)[:, None]
-    points = torch.arange(n_points, dtype=torch.float64)[None, :]
-    angle = math.tau * (heads / n_heads + points / n_points)
-    radius = base_radius + points * radius_step
-    offsets = torch.stack((radius * angle.cos(), radius * angle.sin()), dim=-1).float()
-    return offsets[:, None].repeat(1, n_levels, 1, 1)
-
-
 def query_centers(height: int, width: int, *, device: torch.device, dtype: torch.dtype) -> Tensor:
     rows = (torch.arange(height, device=device, dtype=dtype) + 0.5) / height
     cols = (torch.arange(width, device=device, dtype=dtype) + 0.5) / width
@@ -43,13 +30,11 @@ def query_centers(height: int, width: int, *, device: torch.device, dtype: torch
 
 
 def sample_points(values: Tensor, centers: Tensor, offsets: Tensor, weights: Tensor) -> Tensor:
-    """Sample normalized (x, y) offsets shared by all Queries or specified per Query."""
+    """Sample per-Query normalized (x, y) offsets."""
     batch, heads, channels, height, width = values.shape
     queries, points = centers.shape[0], offsets.shape[-2]
-    if offsets.ndim == 3:
-        offsets = offsets[None, None]
     locations = centers[None, :, None, None, :] + offsets
-    grid = (2 * locations - 1).transpose(1, 2).expand(batch, -1, -1, -1, -1)
+    grid = (2 * locations - 1).transpose(1, 2)
     grid = grid.reshape(batch * heads, queries, points, 2)
     sampled = F.grid_sample(
         values.reshape(batch * heads, channels, height, width), grid,
@@ -60,21 +45,27 @@ def sample_points(values: Tensor, centers: Tensor, offsets: Tensor, weights: Ten
     return pooled.reshape(batch, heads * channels, queries).transpose(1, 2)
 
 
-class _CrossScaleSampling(nn.Module):
-    """Shared embeddings, attention and fusion for a two-input FPN lateral."""
+class SnakeSFS(nn.Module):
+    """Fuse FPN inputs with independent, center-anchored Query trajectories."""
 
-    coordinate_buffers = ("offset_base",)
+    coordinate_buffers = ("offset_base", "offset_normals")
 
     def __init__(
-        self, query_channels: int, key_channels: int, n_heads: int = 8, n_points: int = 4,
-        n_levels: int = 1, chunk_size: int = 1024,
+        self, query_channels: int, key_channels: int, n_heads: int = 8, n_points: int = 5,
+        directions: tuple[float, ...] = (0.0, 45.0, 90.0, 135.0),
+        spacing: float = 1.0, max_step_offset: float = 1.0, chunk_size: int = 1024,
     ) -> None:
         super().__init__()
-        if n_heads <= 0 or n_points <= 0 or n_levels != 1 or query_channels % n_heads or chunk_size <= 0:
-            raise ValueError("SFS requires one level, positive heads/points/chunk size, and channels divisible by heads")
+        if n_heads <= 0 or query_channels % n_heads or chunk_size <= 0:
+            raise ValueError("Snake-SFS requires positive heads/chunk size and channels divisible by heads")
+        if n_points < 3:
+            raise ValueError("Snake-SFS needs a center and at least one point on each side")
+        if not directions or not all(math.isfinite(angle) for angle in directions):
+            raise ValueError("Snake-SFS directions must be nonempty, finite angles in degrees")
+        if not (0 < spacing < math.inf and 0 <= max_step_offset < math.inf):
+            raise ValueError("Snake-SFS needs positive spacing and a finite, nonnegative step limit")
         self.n_heads = n_heads
         self.n_points = n_points
-        self.n_levels = n_levels
         self.chunk_size = chunk_size
         self.query_conv = self._embedding(query_channels)
         self.key_projection = (
@@ -94,6 +85,20 @@ class _CrossScaleSampling(nn.Module):
             nn.init.xavier_uniform_(projection.weight)
             nn.init.zeros_(projection.bias)
 
+        self.center = (n_points - 1) // 2
+        self.directions = tuple(directions[head % len(directions)] for head in range(n_heads))
+        self.spacing = spacing
+        self.max_step_offset = max_step_offset
+        angles = torch.deg2rad(torch.tensor(self.directions, dtype=torch.float64))
+        cos, sin = angles.cos(), angles.sin()
+        tangents = torch.stack((cos, sin), dim=-1)
+        steps = (torch.arange(n_points, dtype=torch.float64) - self.center) * spacing
+        self.register_buffer("offset_base", (tangents[:, None] * steps[None, :, None]).float())
+        self.register_buffer("offset_normals", torch.stack((-sin, cos), dim=-1).float())
+        self.step_offsets = nn.Linear(query_channels, n_heads * (n_points - 1))
+        nn.init.zeros_(self.step_offsets.weight)
+        nn.init.zeros_(self.step_offsets.bias)
+
     @staticmethod
     def _embedding(channels: int) -> nn.Sequential:
         return nn.Sequential(nn.Conv2d(channels, channels, 3, padding=1), nn.BatchNorm2d(channels), nn.ReLU())
@@ -110,6 +115,16 @@ class _CrossScaleSampling(nn.Module):
     def point_weights(self, query: Tensor, dtype: torch.dtype) -> Tensor:
         logits = self.attention_weights(query).unflatten(-1, (self.n_heads, self.n_points))
         return logits.softmax(dim=-1, dtype=dtype)
+
+    def offsets_in_key_pixels(self, query: Tensor, dtype: torch.dtype) -> Tensor:
+        """Return B×Q×heads×points×2 offsets before Key-resolution normalization."""
+        steps = self.step_offsets(query).unflatten(-1, (self.n_heads, self.n_points - 1))
+        steps = steps.to(dtype).tanh() * self.max_step_offset
+        left = steps[..., :self.center].flip(-1).cumsum(-1).flip(-1)
+        right = steps[..., self.center:].cumsum(-1)
+        displacement = torch.cat((left, torch.zeros_like(steps[..., :1]), right), dim=-1)
+        normal = self.offset_normals.to(dtype)[:, None, :]
+        return self.offset_base.to(dtype) + displacement.unsqueeze(-1) * normal
 
     def _sample_chunk(self, values: Tensor, centers: Tensor, query: Tensor, weights: Tensor) -> Tensor:
         offsets = self.offsets_in_key_pixels(query, values.dtype)
@@ -144,60 +159,3 @@ class _CrossScaleSampling(nn.Module):
         attention = self.output_proj(torch.cat(chunks, dim=1))
         fused = self.out_norm(query + query * attention)
         return fused.transpose(1, 2).reshape(batch, channels, height, width)
-
-
-class SFS(_CrossScaleSampling):
-    """Original spiral SFS, including the shared offsets used by existing checkpoints."""
-
-    def __init__(
-        self, query_channels: int, key_channels: int, n_heads: int = 8, n_points: int = 4,
-        n_levels: int = 1, base_radius: float = 1.0, radius_step: float = 1.0, chunk_size: int = 1024,
-    ) -> None:
-        super().__init__(query_channels, key_channels, n_heads, n_points, n_levels, chunk_size)
-        self.shared_offsets_residual = nn.Parameter(torch.zeros(n_heads, n_points, 2))
-        self.register_buffer("offset_base", generate_structured_grid(n_heads, n_points, n_levels, base_radius, radius_step))
-
-    def offsets_in_key_pixels(self, _query: Tensor, dtype: torch.dtype) -> Tensor:
-        return self.offset_base[:, 0].to(dtype) + self.shared_offsets_residual.to(dtype)
-
-
-class SnakeSFS(_CrossScaleSampling):
-    """Predict independent, center-anchored snake trajectories from Query tokens."""
-
-    coordinate_buffers = ("offset_base", "offset_normals")
-
-    def __init__(
-        self, query_channels: int, key_channels: int, n_heads: int = 8, n_points: int = 5,
-        directions: tuple[float, ...] = (0.0, 45.0, 90.0, 135.0),
-        spacing: float = 1.0, max_step_offset: float = 1.0, chunk_size: int = 1024,
-    ) -> None:
-        if n_points < 3:
-            raise ValueError("Snake-SFS needs a center and at least one point on each side")
-        if not directions or not all(math.isfinite(angle) for angle in directions):
-            raise ValueError("Snake-SFS directions must be nonempty, finite angles in degrees")
-        if not (0 < spacing < math.inf and 0 <= max_step_offset < math.inf):
-            raise ValueError("Snake-SFS needs positive spacing and a finite, nonnegative step limit")
-        super().__init__(query_channels, key_channels, n_heads, n_points, chunk_size=chunk_size)
-        self.center = (n_points - 1) // 2
-        self.directions = tuple(directions[head % len(directions)] for head in range(n_heads))
-        self.spacing = spacing
-        self.max_step_offset = max_step_offset
-        angles = torch.deg2rad(torch.tensor(self.directions, dtype=torch.float64))
-        cos, sin = angles.cos(), angles.sin()
-        tangents = torch.stack((cos, sin), dim=-1)
-        steps = (torch.arange(n_points, dtype=torch.float64) - self.center) * spacing
-        self.register_buffer("offset_base", (tangents[:, None] * steps[None, :, None]).float())
-        self.register_buffer("offset_normals", torch.stack((-sin, cos), dim=-1).float())
-        self.step_offsets = nn.Linear(query_channels, n_heads * (n_points - 1))
-        nn.init.zeros_(self.step_offsets.weight)
-        nn.init.zeros_(self.step_offsets.bias)
-
-    def offsets_in_key_pixels(self, query: Tensor, dtype: torch.dtype) -> Tensor:
-        """Return B×Q×heads×points×2 offsets before Key-resolution normalization."""
-        steps = self.step_offsets(query).unflatten(-1, (self.n_heads, self.n_points - 1))
-        steps = steps.to(dtype).tanh() * self.max_step_offset
-        left = steps[..., :self.center].flip(-1).cumsum(-1).flip(-1)
-        right = steps[..., self.center:].cumsum(-1)
-        displacement = torch.cat((left, torch.zeros_like(steps[..., :1]), right), dim=-1)
-        normal = self.offset_normals.to(dtype)[:, None, :]
-        return self.offset_base.to(dtype) + displacement.unsqueeze(-1) * normal

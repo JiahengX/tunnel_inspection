@@ -82,19 +82,12 @@ def test_snake_yolo_graph_and_checkpoint(tmp_path, variant):
     pytest.importorskip("ultralytics")
     models = ROOT / "yolo_detector/configs/models"
     path = models / f"yolo26_{variant}snake_sfs.yaml"
-    snake = load_yaml(path)
-    spiral = load_yaml(models / f"yolo26_{variant}sfs.yaml")
-    assert snake["backbone"] == spiral["backbone"]
-    for original, replacement in zip(spiral["head"], snake["head"], strict=True):
-        if original[2] == "SFS":
-            assert replacement[:2] == original[:2] and replacement[2] == "SnakeSFS"
-            assert replacement[3][:2] == original[3]
-        else:
-            assert replacement == original
     wrapper = load_yolo(path)
     model = wrapper.model
     layers = [layer for layer in model.model if isinstance(layer, SnakeSFS)]
-    assert len(layers) == 2
+    assert [layer.f for layer in layers] == ([[13, 12], [15, 11]] if variant else [[10, 6], [12, 4]])
+    assert model.model[-1].f == ([17, 20, 23] if variant else [14, 17, 20])
+    assert model.model[-3].f == [-1, 13 if variant else 10]
     assert model.stride.tolist() == [8, 16, 32]
     assert [branch[0][1].conv.out_channels for branch in model.model[-1].cv3] == [64, 64, 64]
     model.train()
@@ -113,3 +106,17 @@ def test_snake_yolo_graph_and_checkpoint(tmp_path, variant):
     with torch.inference_mode():
         prediction, _ = loaded(torch.zeros(1, 3, 96, 96))
     assert torch.isfinite(prediction).all()
+
+
+def test_snake_parser_scales_both_inputs():
+    pytest.importorskip("ultralytics")
+    from ultralytics.nn.tasks import DetectionModel
+
+    path = ROOT / "yolo_detector/configs/models/yolo26_snake_sfs.yaml"
+    load_yolo(path)
+    config = load_yaml(path)
+    config["scale"] = "s"
+    layer = DetectionModel(config, verbose=False).model[11]
+    assert (layer.query_conv[0].in_channels, layer.key_projection.in_channels) == (256, 512)
+    weights = layer.point_weights(torch.zeros(1, 1, 256), torch.float32)
+    torch.testing.assert_close(weights, torch.full((1, 1, 8, 5), 0.2))
