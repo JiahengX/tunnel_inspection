@@ -12,6 +12,7 @@ torch = pytest.importorskip("torch")
 from yolo_detector.yolo.trainer import ROOT, YOLOTrainer, _sha256, load_yaml
 from yolo_detector.yolo import weight_mapping
 from yolo_detector.yolo.model_loader import load_yolo
+from yolo_detector.yolo.yolo.sfs import SFS, SnakeSFS
 from yolo_detector.yolo.weight_mapping import DETECT_BRANCHES, map_pretrained_weights
 
 
@@ -140,11 +141,15 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
 
 
 @pytest.mark.parametrize(
-    "experiment,lfp_count,expected_target",
-    [("p2_mapped", 0, 902), ("p2_lfp", 4, 910), ("baseline_lfp", 3, 714), ("p2_lfp_3scale", 3, 908)],
+    "experiment,lfp_count,expected_target,expected_transfer",
+    [
+        ("p2_mapped", 0, 902, 588), ("p2_lfp", 4, 910, 588), ("baseline_lfp", 3, 714, 588),
+        ("p2_lfp_3scale", 3, 908, 588), ("baseline_sfs", 0, 765, 586), ("baseline_lfp_sfs", 3, 771, 586),
+        ("baseline_snake_sfs", 0, 769, 586), ("baseline_lfp_snake_sfs", 3, 775, 586),
+    ],
 )
 def test_training_initialization_keeps_mapped_weights(
-    official_weights, tmp_path, monkeypatch, experiment, lfp_count, expected_target
+    official_weights, tmp_path, monkeypatch, experiment, lfp_count, expected_target, expected_transfer
 ):
     from ultralytics.engine import model as engine_model
     from ultralytics.models.yolo.detect import DetectionTrainer
@@ -163,13 +168,17 @@ def test_training_initialization_keeps_mapped_weights(
     config_file.write_text(yaml.safe_dump(config), encoding="utf-8")
     source, _ = load_checkpoint(str(official_weights))
     source_state = source.state_dict()
-    initialized_lfp = {}
+    initialized_lfp, initialized_sfs = {}, {}
     apply_mapping = weight_mapping.map_pretrained_weights
 
     def capture_initial_lfp(source, model, mapping):
         for index in range(11, 11 + lfp_count):
             for key, value in model.model[index].state_dict().items():
                 initialized_lfp[f"model.{index}.{key}"] = value.clone()
+        for index, module in enumerate(model.model):
+            if isinstance(module, (SFS, SnakeSFS)):
+                for key, value in module.state_dict().items():
+                    initialized_sfs[f"model.{index}.{key}"] = value.clone()
         return apply_mapping(source, model, mapping)
 
     def check_training_model(self):
@@ -181,12 +190,20 @@ def test_training_initialization_keeps_mapped_weights(
         for group in report["mappings"]:
             for entry in group["transferred"]:
                 assert torch.equal(state[entry["target"]], source_state[entry["source"]]), entry["target"]
-        for key, initialized in initialized_lfp.items():
+        initialized_new = {**initialized_lfp, **initialized_sfs}
+        for key, initialized in initialized_new.items():
             assert torch.equal(state[key], initialized), key
         assert len(initialized_lfp) == 2 * lfp_count
-        assert report["summary"]["transferred_tensors"] == 588
+        assert report["summary"]["transferred_tensors"] == expected_transfer
         assert report["summary"]["target_tensors"] == expected_target
-        assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_lfp.keys()
+        assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_new.keys()
+        if experiment.endswith("_sfs"):
+            assert len(initialized_sfs) == (61 if "snake_sfs" in experiment else 57)
+            neck_mismatches = {
+                entry["source"] for group in report["mappings"] for entry in group["skipped"]
+                if entry["source"].startswith(("model.13.", "model.16."))
+            }
+            assert neck_mismatches == {"model.13.cv1.conv.weight", "model.16.cv1.conv.weight"}
         self.run_callbacks("on_train_start")
         raise InitializationChecked
 
@@ -201,7 +218,7 @@ def test_training_initialization_keeps_mapped_weights(
     run_dir = wrapper.model.trainer.save_dir
     metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["seed"] == 0
-    if experiment in {"baseline_lfp", "p2_lfp_3scale"}:
+    if experiment in {"baseline_lfp", "p2_lfp_3scale"} or experiment.endswith("_sfs"):
         resolved = load_yaml(run_dir / "experiment.resolved.yaml")
         assert resolved["ultralytics_args"]["deterministic"] is True
     report = json.loads((run_dir / metadata["weight_mapping_report"]).read_text(encoding="utf-8"))
