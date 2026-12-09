@@ -69,3 +69,41 @@ python yolo_detector/scripts/evaluate.py \
   --model outputs/yolo/runs/p2_mapped/weights/best.pt \
   --data data/derived/yolo/augmented/data.yaml
 ```
+
+## Recall-oriented confidence sweep
+
+```bash
+python yolo_detector/scripts/eval_conf_sweep.py \
+  --model baseline baseline/weights/best.pt \
+  --model p2_mapped p2_mapped/weights/best.pt \
+  --model p2_lfp_3scale p2_lfp_3scale/weights/best.pt \
+  --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
+```
+
+The existing `--model-a`, `--label-a`, `--model-b`, and `--label-b` flags
+still work. Relative checkpoint paths resolve against `--models-root`.
+The default input is the augmented validation split at 960 pixels. Native
+validation runs once per distinct checkpoint and inference configuration at
+`--conf-floor` (default `0.001`). The compressed cache stores post-NMS
+detections. Keep requested thresholds at or above the cache floor.
+
+- `metrics.csv` includes macro and micro Recall and F2, GT Coverage, and FP counts.
+  The confusion matrix matches same-class boxes one-to-one by descending IoU,
+  then attributes wrong-class matches among the remaining boxes. The confidence
+  rule is `score > threshold`. The GT matching IoU defaults to 0.5 and is
+  independent of `--nms-iou`. Total FP adds wrong-class matches to the
+  background column, which includes unmatched duplicate detections.
+- `recall_at_fp_budget.csv` uses all observed score boundaries to find the best
+  micro Recall at or below a total-FP or FP-per-image budget. It reports the
+  selected threshold and class-wise Recall at that operating point.
+- `size_buckets.csv` reports Recall and GT Coverage from GT box sizes in resized
+  evaluation coordinates. The default boundaries are 32 and 96 pixels for the
+  square root of box area. GT Coverage is the fraction of ground-truth boxes
+  overlapped by any retained prediction at `--match-iou`, regardless of class.
+  A size bucket without GT has empty Recall and coverage values.
+- `confusion_matrices.json` records the exact count matrix for each threshold.
+  mAP uses Ultralytics' native AP matching on the retained detections.
+
+Reports go to `outputs/yolo/eval/sweep/<name>`. Repeated runs with the same
+name use a separate directory. The shared prediction cache sits under the
+output root, or at the path given by `--cache-dir`.

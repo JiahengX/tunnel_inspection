@@ -227,6 +227,44 @@ class YOLOEvaluator:
         predict_cfg.update(overrides)
         return self.model.val(data=str(self.data_path(data)), split=split, **predict_cfg)
 
+    def collect_validation_detections(
+        self, data: str | Path, split: str, class_names: tuple[str, ...], **overrides: Any
+    ) -> list[dict]:
+        """Capture the native validator's post-NMS boxes and ground truth on a single pass."""
+        from ultralytics.models.yolo.detect import DetectionValidator
+        from ultralytics.utils.metrics import box_iou as pairwise_box_iou
+
+        records = []
+
+        class RecordingValidator(DetectionValidator):
+            def init_metrics(self, model):
+                super().init_metrics(model)
+                actual = tuple(str(self.names[index]) for index in range(len(self.names)))
+                if tuple(name.casefold() for name in actual) != tuple(name.casefold() for name in class_names):
+                    raise ValueError(f"Expected checkpoint classes in dataset order {class_names}, got {actual}")
+
+            def update_metrics(self, preds, batch):
+                for index, output in enumerate(preds):
+                    ground_truth = self._prepare_batch(index, batch)
+                    prediction = self._prepare_pred(output)
+                    gt_boxes = ground_truth["bboxes"]
+                    pred_boxes = prediction["bboxes"]
+                    gt_wh = (gt_boxes[:, 2:] - gt_boxes[:, :2]).clamp(min=0)
+                    records.append({
+                        "image": str(batch["im_file"][index]),
+                        "scores": prediction["conf"].detach().cpu().tolist(),
+                        "classes": prediction["cls"].int().detach().cpu().tolist(),
+                        "boxes": pred_boxes.detach().cpu().tolist(),
+                        "gt_classes": ground_truth["cls"].int().detach().cpu().tolist(),
+                        "gt_boxes": gt_boxes.detach().cpu().tolist(),
+                        "gt_sizes": gt_wh.prod(dim=1).sqrt().detach().cpu().tolist(),
+                        "iou": pairwise_box_iou(gt_boxes, pred_boxes).detach().cpu().tolist(),
+                    })
+                super().update_metrics(preds, batch)
+
+        self.evaluate(data=data, split=split, validator=RecordingValidator, **overrides)
+        return records
+
     def export_badcases(
         self,
         output_dir: str | Path,
