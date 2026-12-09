@@ -1,0 +1,53 @@
+# YOLO26n P2–P5 with three top-down Snake-SFS fusions.
+
+nc: 3
+end2end: true
+reg_max: 1
+scale: n
+scales:
+  # [depth, width, max_channels]
+  n: [0.50, 0.25, 1024]
+  s: [0.50, 0.50, 1024]
+  m: [0.50, 1.00, 512]
+  l: [1.00, 1.00, 512]
+  x: [1.00, 1.50, 512]
+
+backbone:
+  # [from, repeats, module, args]
+  - [-1, 1, Conv, [64, 3, 2]] # 0-P1/2
+  - [-1, 1, Conv, [128, 3, 2]] # 1-P2/4
+  - [-1, 2, C3k2, [256, false, 0.25]] # 2-P2/4
+  - [-1, 1, Conv, [256, 3, 2]] # 3-P3/8
+  - [-1, 2, C3k2, [512, false, 0.25]] # 4-P3/8
+  - [-1, 1, Conv, [512, 3, 2]] # 5-P4/16
+  - [-1, 2, C3k2, [512, true]] # 6-P4/16
+  - [-1, 1, Conv, [1024, 3, 2]] # 7-P5/32
+  - [-1, 2, C3k2, [1024, true]] # 8-P5/32
+  - [-1, 1, SPPF, [1024, 5, 3, true]] # 9
+  - [-1, 2, C2PSA, [1024]] # 10
+
+# SnakeSFS inputs: [Key/Value, Query]. Args: [nominal query channels, nominal key channels,
+# heads, points, direction degrees, spacing in Key pixels, max step offset in Key pixels, chunk size].
+head:
+  - [[10, 6], 1, SnakeSFS, [512, 1024, 8, 5, [0, 45, 90, 135], 1.0, 1.0, 1024]] # 11: P5 -> P4
+  - [-1, 2, C3k2, [512, true]] # 12: FPN P4
+
+  - [[12, 4], 1, SnakeSFS, [512, 512, 8, 5, [0, 45, 90, 135], 1.0, 1.0, 1024]] # 13: P4 -> P3
+  - [-1, 2, C3k2, [256, true]] # 14: FPN P3
+
+  - [[14, 2], 1, SnakeSFS, [256, 256, 8, 5, [0, 45, 90, 135], 1.0, 1.0, 1024]] # 15: P3 -> P2
+  - [-1, 2, C3k2, [128, true]] # 16: P2/4
+
+  - [-1, 1, Conv, [128, 3, 2]] # 17
+  - [[-1, 14], 1, Concat, [1]] # 18
+  - [-1, 2, C3k2, [256, true]] # 19: P3/8
+
+  - [-1, 1, Conv, [256, 3, 2]] # 20
+  - [[-1, 12], 1, Concat, [1]] # 21
+  - [-1, 2, C3k2, [512, true]] # 22: P4/16
+
+  - [-1, 1, Conv, [512, 3, 2]] # 23
+  - [[-1, 10], 1, Concat, [1]] # 24
+  - [-1, 1, C3k2, [1024, true, 0.5, true]] # 25: P5/32
+
+  - [[16, 19, 22, 25], 1, Detect, [nc]] # 26

@@ -8,7 +8,7 @@ torch = pytest.importorskip("torch")
 
 from yolo_detector.yolo.model_loader import load_yolo
 from yolo_detector.yolo.trainer import ROOT, load_yaml
-from yolo_detector.yolo.yolo.sfs import SnakeSFS, sample_points
+from yolo_detector.yolo.yolo.sfs import SnakeSFS, query_centers, sample_points
 
 
 def test_zero_offsets_follow_assigned_directions_and_spacing():
@@ -120,3 +120,88 @@ def test_snake_parser_scales_both_inputs():
     assert (layer.query_conv[0].in_channels, layer.key_projection.in_channels) == (256, 512)
     weights = layer.point_weights(torch.zeros(1, 1, 256), torch.float32)
     torch.testing.assert_close(weights, torch.full((1, 1, 8, 5), 0.2))
+
+
+def test_p2_mapped_snake_sfs_keeps_control_settings_and_pan():
+    configs = ROOT / "yolo_detector/configs"
+    control = load_yaml(configs / "experiments/p2_mapped.yaml")
+    snake = load_yaml(configs / "experiments/p2_mapped_snake_sfs.yaml")
+    for key in ("train", "data", "project", "exist_ok"):
+        assert snake[key] == control[key]
+    assert snake["name"] == "p2_mapped_snake_sfs" and snake["exist_ok"] is False
+    mapping = snake["weight_mapping"]
+    assert mapping["source_sha256"] == control["weight_mapping"]["source_sha256"]
+    assert mapping["layers"] == {
+        **{i: i for i in range(11)}, 13: 12, 16: 14, 17: 20, 19: 22, 20: 23, 22: 25,
+    }
+    assert mapping["detect"] == {**control["weight_mapping"]["detect"], "target_layer": 26}
+
+    plain_model = load_yaml(ROOT / control["model"])
+    snake_model = load_yaml(ROOT / snake["model"])
+    assert snake_model["backbone"] == plain_model["backbone"]
+    original, updated = plain_model["head"], snake_model["head"]
+    fusion_channels = ((512, 1024), (512, 512), (256, 256))
+    for index, channels in enumerate(fusion_channels):
+        assert original[index * 3 + 2][1:] == updated[index * 2 + 1][1:]
+        assert updated[index * 2][2:] == ["SnakeSFS", [
+            *channels, 8, 5, [0, 45, 90, 135], 1.0, 1.0, 1024,
+        ]]
+    renumber = {13: 12, 16: 14, **{index: index - 3 for index in range(19, 30)}}
+    for old, new in zip(original[9:], updated[6:], strict=True):
+        source = [renumber.get(value, value) for value in old[0]] if isinstance(old[0], list) else old[0]
+        assert new == [source, *old[1:]]
+
+
+def test_p3_to_p2_zero_offsets_map_query_centers_to_key_pixels():
+    layer = SnakeSFS(1, 1, n_heads=1, n_points=5)
+    key = (torch.arange(3.)[:, None] * 10 + torch.arange(5.)).reshape(1, 1, 1, 3, 5)
+    query = torch.zeros(1, 1, 1)
+    center = query_centers(6, 10, device=key.device, dtype=key.dtype)[23:24]
+    weights = torch.tensor([[[[0., 0., 1., 0., 0.]]]])
+    actual = layer._sample_chunk(key, center, query, weights)
+    torch.testing.assert_close(actual, torch.tensor([[[8.75]]]))
+
+
+def test_p2_snake_sfs_full_resolution_and_gradients():
+    pytest.importorskip("ultralytics")
+    path = ROOT / "yolo_detector/configs/models/yolo26_p2_snake_sfs.yaml"
+    model = load_yolo(path).model.eval()
+    snake_layers = [layer for layer in model.model if isinstance(layer, SnakeSFS)]
+    assert [layer.f for layer in snake_layers] == [[10, 6], [12, 4], [14, 2]]
+    assert model.stride.tolist() == [4, 8, 16, 32]
+    detect = model.model[-1]
+    assert detect.f == [16, 19, 22, 25]
+    for family in (detect.cv3, detect.one2one_cv3):
+        assert [branch[0][1].conv.out_channels for branch in family] == [32] * 4
+    fusions, detect_shapes = [], []
+    hooks = [
+        layer.register_forward_hook(
+            lambda _, args, output: fusions.append([tuple(x.shape[1:]) for x in (*args[0], output)])
+        )
+        for layer in snake_layers
+    ]
+    hooks.append(detect.register_forward_pre_hook(
+        lambda _, args: detect_shapes.extend(tuple(x.shape[1:]) for x in args[0])
+    ))
+    with torch.inference_mode():
+        predictions, _ = model(torch.rand(1, 3, 960, 960))
+    for hook in hooks:
+        hook.remove()
+    assert torch.isfinite(predictions).all()
+    assert fusions == [
+        [(256, 30, 30), (128, 60, 60), (128, 60, 60)],
+        [(128, 60, 60), (128, 120, 120), (128, 120, 120)],
+        [(64, 120, 120), (64, 240, 240), (64, 240, 240)],
+    ]
+    assert detect_shapes == [(32, 240, 240), (64, 120, 120), (128, 60, 60), (256, 30, 30)]
+
+    model.train()
+    outputs = model(torch.rand(2, 3, 128, 128))
+    for branch in ("one2one", "one2many"):
+        raw = outputs[branch]
+        assert raw["boxes"].shape == (2, 4, 1360) and raw["scores"].shape == (2, 3, 1360)
+    raw = outputs["one2many"]
+    (raw["boxes"].square().mean() + raw["scores"].square().mean()).backward()
+    for layer in snake_layers:
+        grad = layer.step_offsets.weight.grad
+        assert grad is not None and torch.isfinite(grad).all() and torch.count_nonzero(grad)

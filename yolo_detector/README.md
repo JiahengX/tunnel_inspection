@@ -30,6 +30,7 @@ Train:
 python yolo_detector/scripts/train.py
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_lfp_3scale.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp.yaml
@@ -45,6 +46,10 @@ with explicit transfer rules in `weight_mapping`. The training model is
 initialized from those rules, and the run saves `weight_mapping.json` alongside
 `metadata.json`. The mapped CLI run uses one training device and creates a new
 run directory if `p2_mapped` already exists.
+
+`p2_mapped_snake_sfs` pairs with `p2_mapped` using the same official checkpoint
+and training settings. It replaces all three top-down FPN fusions with Snake-SFS
+and writes to its own run directory. See the [network and validation notes](../docs/yolo26/yolo_detector_modification_plan.md#7-p2-mapped--snake-sfs).
 
 The LFP experiment uses the same pretrained checkpoint and training settings
 with four independent Haar-based purification layers. Use the project training

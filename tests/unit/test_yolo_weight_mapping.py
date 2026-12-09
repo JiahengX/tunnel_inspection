@@ -145,7 +145,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
     [
         ("p2_mapped", 0, 902, 588), ("p2_lfp", 4, 910, 588), ("baseline_lfp", 3, 714, 588),
         ("p2_lfp_3scale", 3, 908, 588),
-        ("baseline_snake_sfs", 0, 769, 586), ("baseline_lfp_snake_sfs", 3, 775, 586),
+        ("p2_mapped_snake_sfs", 0, 993, 586),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(
@@ -198,7 +198,7 @@ def test_training_initialization_keeps_mapped_weights(
         assert report["summary"]["target_tensors"] == expected_target
         assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_new.keys()
         if experiment.endswith("_snake_sfs"):
-            assert len(initialized_sfs) == 61
+            assert len(initialized_sfs) == 91
             neck_mismatches = {
                 entry["source"] for group in report["mappings"] for entry in group["skipped"]
                 if entry["source"].startswith(("model.13.", "model.16."))

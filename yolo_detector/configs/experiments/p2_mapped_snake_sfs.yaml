@@ -1,11 +1,11 @@
 schema_version: 1
-experiment: baseline_lfp_snake_sfs
+experiment: p2_mapped_snake_sfs
 
-model: yolo_detector/configs/models/yolo26_lfp_snake_sfs.yaml
+model: yolo_detector/configs/models/yolo26_p2_snake_sfs.yaml
 data: data/derived/yolo/augmented/data.yaml
 
 project: outputs/yolo/runs
-name: baseline_lfp_snake_sfs
+name: p2_mapped_snake_sfs
 exist_ok: false
 
 weight_mapping:
@@ -22,18 +22,16 @@ weight_mapping:
     8: 8
     9: 9
     10: 10
-    13: 15
-    16: 17
-    17: 18
-    18: 19
-    19: 20
-    20: 21
-    21: 22
-    22: 23
+    13: 12
+    16: 14
+    17: 20
+    19: 22
+    20: 23
+    22: 25
   detect:
     source_layer: 23
-    target_layer: 24
-    branches: {0: 0, 1: 1, 2: 2}
+    target_layer: 26
+    branches: {0: 1, 1: 2, 2: 3}
 
 train:
   epochs: 100
@@ -41,8 +39,6 @@ train:
   imgsz: 960
   device: cuda:0
   workers: 12
-  seed: 0
-  deterministic: true
   pretrained: checkpoints/weights/yolo26n.pt
   use_weighted_sampler: false
   weighted_sampler_reference_data: data/derived/yolo/original

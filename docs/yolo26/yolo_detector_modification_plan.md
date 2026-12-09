@@ -214,9 +214,11 @@ GFLOPs 来自 PyTorch Profiler 对单张 960×960 输入的完整前向，覆盖
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp.yaml
 ```
 
-## 7. Snake-SFS
+## 7. P2 mapped + Snake-SFS
 
-`baseline_snake_sfs` 和 `baseline_lfp_snake_sfs` 在 YOLO26n 的两条 FPN 自顶向下路径上使用 Snake-SFS。P4 查询 P5，P3 查询已经融合的 P4。联合实验先净化三个侧向特征，净化后的 P5 同时进入 FPN 和 PAN。两个实验共用 Query、Key/Value 投影、逐点 Softmax 和输出融合公式。蛇形路径采用 DSConv 从中心向两侧累积有界位移的规则。[DSConv 论文 §3.1](https://openaccess.thecvf.com/content/ICCV2023/html/Qi_Dynamic_Snake_Convolution_Based_on_Topological_Geometric_Constraints_for_Tubular_ICCV_2023_paper.html)
+`p2_mapped_snake_sfs` 以 `p2_mapped` 为对照，替换 FPN 自顶向下的三处 Upsample + Concat。每处由浅层侧向特征提供 Query，由较深层特征提供 Key/Value，输出继续送入原位置的 C3k2。P3→P2 直接查询 Backbone L2。实验沿用对照组的数据、训练和评估设置，包括 960 输入、batch 16、100 epochs、12 workers、seed 0 和 deterministic。训练入口仅提供 P2 mapped 的 Snake-SFS 配置，原 Baseline 派生模型的结构 YAML 可用于复现历史结果。
+
+蛇形路径采用 DSConv 从中心向两侧累积有界位移的规则。每块 Query 独立执行采样，训练期间沿用分块梯度重算。 [DSConv 论文 §3.1](https://openaccess.thecvf.com/content/ICCV2023/html/Qi_Dynamic_Snake_Convolution_Based_on_Topological_Geometric_Constraints_for_Tubular_ICCV_2023_paper.html)
 
 ### 坐标与张量
 
@@ -238,50 +240,58 @@ python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments
 | `max_step_offset` | 1.0，单位为 Key 像素，设 0 时固定为直线 |
 | `chunk_size` | 1024 个 Query |
 
-### 两组完整层索引
+### 网络连接
 
-形状为 960×960 输入下的 C×H×W。Snake-SFS 行的输入顺序为 Key/Value、Query。
+Backbone L0–L10 沿用 P2 mapped。以下尺寸为 960×960 输入下的 C×H×W。
 
-| 模块 | Snake-SFS 层 | Snake-SFS 输入 | LFP + Snake-SFS 层 | LFP + Snake-SFS 输入 | 输出 |
-|---|---:|---|---:|---|---|
-| Conv | 0 | 图像 | 0 | 图像 | 16×480×480 |
-| Conv | 1 | 0 | 1 | 0 | 32×240×240 |
-| C3k2 | 2 | 1 | 2 | 1 | 64×240×240 |
-| Conv | 3 | 2 | 3 | 2 | 64×120×120 |
-| C3k2 | 4 | 3 | 4 | 3 | 128×120×120 |
-| Conv | 5 | 4 | 5 | 4 | 128×60×60 |
-| C3k2 | 6 | 5 | 6 | 5 | 128×60×60 |
-| Conv | 7 | 6 | 7 | 6 | 256×30×30 |
-| C3k2 | 8 | 7 | 8 | 7 | 256×30×30 |
-| SPPF | 9 | 8 | 9 | 8 | 256×30×30 |
-| C2PSA | 10 | 9 | 10 | 9 | 256×30×30 |
-| LFP | — | — | 11 | 4 | 128×120×120 |
-| LFP | — | — | 12 | 6 | 128×60×60 |
-| LFP | — | — | 13 | 10 | 256×30×30 |
-| Snake-SFS | 11 | 10、6 | 14 | 13、12 | 128×60×60 |
-| C3k2 | 12 | 11 | 15 | 14 | 128×60×60 |
-| Snake-SFS | 13 | 12、4 | 16 | 15、11 | 128×120×120 |
-| C3k2 | 14 | 13 | 17 | 16 | 64×120×120 |
-| Conv | 15 | 14 | 18 | 17 | 64×60×60 |
-| Concat | 16 | 15、12 | 19 | 18、15 | 192×60×60 |
-| C3k2 | 17 | 16 | 20 | 19 | 128×60×60 |
-| Conv | 18 | 17 | 21 | 20 | 128×30×30 |
-| Concat | 19 | 18、10 | 22 | 21、13 | 384×30×30 |
-| C3k2 | 20 | 19 | 23 | 22 | 256×30×30 |
-| Detect | 21 | 14、17、20 | 24 | 17、20、23 | stride 8、16、32 |
+| 层 | 路径 | 模块 | 输入层 | 输出 |
+|---|---|---|---|---|
+| L11 | P5→P4 | Snake-SFS | L10 Key/Value（256×30×30），L6 Query（128×60×60） | 128×60×60 |
+| L12 | FPN | C3k2 | L11 | 128×60×60 |
+| L13 | P4→P3 | Snake-SFS | L12 Key/Value（128×60×60），L4 Query（128×120×120） | 128×120×120 |
+| L14 | FPN | C3k2 | L13 | 64×120×120 |
+| L15 | P3→P2 | Snake-SFS | L14 Key/Value（64×120×120），L2 Query（64×240×240） | 64×240×240 |
+| L16 | FPN | C3k2 | L15 | 32×240×240 |
+| L17 | PAN | Conv | L16 | 32×120×120 |
+| L18 | PAN | Concat | L17、L14 | 96×120×120 |
+| L19 | PAN | C3k2 | L18 | 64×120×120 |
+| L20 | PAN | Conv | L19 | 64×60×60 |
+| L21 | PAN | Concat | L20、L12 | 192×60×60 |
+| L22 | PAN | C3k2 | L21 | 128×60×60 |
+| L23 | PAN | Conv | L22 | 128×30×30 |
+| L24 | PAN | Concat | L23、L10 | 384×30×30 |
+| L25 | PAN | C3k2 | L24 | 256×30×30 |
+| L26 | 检测头 | Detect | L16、L19、L22、L25 | stride 4、8、16、32 |
 
-### 开销和验证
+Detect 的 one-to-many 和 one-to-one 分类分支中间宽度均为 32。
 
-| 实验 | 参数量 | Profiler GFLOPs @ 960×960 |
-|---|---:|---:|
-| `baseline_snake_sfs` | 3,174,298 | 20.5853 |
-| `baseline_lfp_snake_sfs` | 3,174,595 | 20.6325 |
+### 官方权重迁移
 
-数据来自 Ultralytics 8.4.101、batch=1 的完整 CPU 前向。Profiler 未包含 `grid_sample` 的双线性算术成本。默认 5 点时，补计每点 7 次插值运算和各点归约约为 0.0899 GFLOPs。batch=16、1024 Query 分块时，单块 FP32 采样值张量为 40 MiB，采样网格为 5 MiB，步长预测张量为 2 MiB。P3 不分块时，仅采样值张量为 562.5 MiB。以上为单张量容量估算。训练时沿用分块重算，GPU 总峰值需要在目标机器实测。
+沿用 `checkpoints/weights/yolo26n.pt` 和 P2 mapped 的匹配规则。官方层 L0–L10 原位迁移，L13→L12、L16→L14、L17→L20、L19→L22、L20→L23、L22→L25，Detect L23→L26。官方 P3–P5 分支索引 0、1、2 映射到新模型的 1、2、3。P2 新增路径与三个 Snake-SFS 保留初始参数。由于原 FPN 的 Concat 被替换，官方 L13、L16 的 `cv1.conv.weight` 输入通道发生变化，形状校验会跳过这两个张量。训练入口将逐张量匹配和跳过原因写入运行目录的 `weight_mapping.json`。
 
-测试覆盖零偏移、中心锚、同方向 head 的独立预测、矩形特征的坐标归一化与边界采样、分块前向、CPU BF16 AMP 反传、整网前向与反向、checkpoint 恢复和权重初始化。两个实验分别迁移 586/769 与 586/775 个张量。两组沿用 Baseline 的训练参数和官方 YOLO26n 权重，Detect 步幅为 8、16、32。裂缝检测收益仍待后续训练与评估。
+| 实验 | 迁移张量 | 形状不符 | 不兼容的 BN 统计 | 无对应来源 |
+|---|---:|---:|---:|---:|
+| `p2_mapped` | 588/902 | 102 | 18 | 194 |
+| `p2_mapped_snake_sfs` | 586/993 | 104 | 18 | 285 |
+
+### 计算、内存和验证
+
+| 实验 | 参数量 | Profiler GFLOPs | CPU 进程峰值 RSS |
+|---|---:|---:|---:|
+| `p2_mapped` | 2,516,504 | 16.960 | 1156.9 MiB |
+| `p2_mapped_snake_sfs` | 3,271,280 | 30.498 | 1291.0 MiB |
+
+以上使用 Ultralytics 8.4.101、官方映射权重和 960×960 单图 FP32。GFLOPs 来自 CPU 前向的 PyTorch Profiler，尚需补计 `grid_sample` 的双线性插值和采样点归约，估计约 0.234 GFLOPs。三处 Snake-SFS 的 Profiler 计数分别约为 1.604、6.179、6.464 GFLOPs。RSS 为独立进程的前向和反向峰值。
+
+P3→P2 有 57,600 个 Query。按 batch 16、FP32、每块 1024 个 Query 估算，该融合每块采样值为 20 MiB，采样网格为 5 MiB。去掉分块后，P2 单个完整采样值张量约为 1125 MiB。完整 P2 采样点权重张量约为 140.6 MiB。以上是单张量开销，CUDA 总峰值取决于激活、梯度、优化器、精度和运行时分配。
+
+960×960 CPU 单图前向与反向完成，两组 Detect 分支均产生 76,500 个位置，三处 Snake-SFS 的偏移预测均获得有限且非零梯度。Snake-SFS、权重映射和 LFP 回归测试合计 35 项通过、2 项 CUDA 测试跳过。测试覆盖 YAML、连接、矩形坐标和插值、四尺度 Detect、CPU BF16、checkpoint 重载和官方权重初始化。当前环境没有 CUDA，960×960、batch 16 下的 GPU AMP 数值稳定性、峰值显存和 OOM 风险仍待实测。
+
+在项目根目录执行，训练输出默认位于 `outputs/yolo/runs/p2_mapped_snake_sfs`。
 
 ```bash
-python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_snake_sfs.yaml
-python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp_snake_sfs.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs.yaml
+python yolo_detector/scripts/evaluate.py \
+  --model outputs/yolo/runs/p2_mapped_snake_sfs/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml
 ```
