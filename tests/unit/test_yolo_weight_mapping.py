@@ -154,6 +154,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
         ("p2_mapped", 0, 902, 588), ("p2_mapped_lfp", 4, 910, 588), ("baseline_lfp", 3, 714, 588),
         ("p2_mapped_lfp_3scale", 3, 908, 588),
         ("p2_mapped_snake_sfs", 0, 993, 586),
+        ("p2_mapped_snake_sfs_p2_only", 0, 932, 588),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(
@@ -205,13 +206,18 @@ def test_training_initialization_keeps_mapped_weights(
         assert report["summary"]["transferred_tensors"] == expected_transfer
         assert report["summary"]["target_tensors"] == expected_target
         assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_new.keys()
-        if experiment.endswith("_snake_sfs"):
-            assert len(initialized_sfs) == 91
+        if "_snake_sfs" in experiment:
+            p2_only = experiment.endswith("_p2_only")
+            assert len(initialized_sfs) == (30 if p2_only else 91)
             neck_mismatches = {
                 entry["source"] for group in report["mappings"] for entry in group["skipped"]
                 if entry["source"].startswith(("model.13.", "model.16."))
             }
-            assert neck_mismatches == {"model.13.cv1.conv.weight", "model.16.cv1.conv.weight"}
+            assert neck_mismatches == (set() if p2_only else {"model.13.cv1.conv.weight", "model.16.cv1.conv.weight"})
+            if p2_only:
+                for index in (13, 16):
+                    key = f"model.{index}.cv1.conv.weight"
+                    assert torch.equal(state[key], source_state[key])
         self.run_callbacks("on_train_start")
         raise InitializationChecked
 
@@ -226,7 +232,7 @@ def test_training_initialization_keeps_mapped_weights(
     run_dir = wrapper.model.trainer.save_dir
     metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["seed"] == 0
-    if experiment in {"baseline_lfp", "p2_mapped_lfp_3scale"} or experiment.endswith("_snake_sfs"):
+    if experiment in {"baseline_lfp", "p2_mapped_lfp_3scale"} or "_snake_sfs" in experiment:
         resolved = load_yaml(run_dir / "experiment.resolved.yaml")
         assert resolved["ultralytics_args"]["deterministic"] is True
     report = json.loads((run_dir / metadata["weight_mapping_report"]).read_text(encoding="utf-8"))

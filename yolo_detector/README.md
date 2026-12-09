@@ -30,6 +30,7 @@ Train:
 python yolo_detector/scripts/train.py
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs_p2_only.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_3scale.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp.yaml
@@ -61,9 +62,11 @@ the matching historical directory when the requested checkpoint is absent.
 Pass the historical path explicitly to select it when both versions exist.
 Use the current experiment name as the sweep label to align plots and tables.
 
-`p2_mapped_snake_sfs` pairs with `p2_mapped` using the same official checkpoint
-and training settings. It replaces all three top-down FPN fusions with Snake-SFS
-and writes to its own run directory. See the [network and validation notes](../docs/yolo26/yolo_detector_modification_plan.md#7-p2-mapped--snake-sfs).
+`p2_mapped_snake_sfs` replaces all three top-down FPN fusions with Snake-SFS.
+`p2_mapped_snake_sfs_p2_only` replaces only P3→P2 and retains Upsample + Concat
+at P5→P4 and P4→P3. Both use the same official checkpoint and training settings
+as `p2_mapped` and write to separate run directories. See the
+[network and validation notes](../docs/yolo26/yolo_detector_modification_plan.md#7-p2-mapped--snake-sfs).
 
 The LFP experiment uses the same pretrained checkpoint and training settings
 with four independent Haar-based purification layers. Use the project training
@@ -126,3 +129,15 @@ detections. Keep requested thresholds at or above the cache floor.
 Reports go to `outputs/yolo/eval/sweep/<name>`. Repeated runs with the same
 name use a separate directory. The shared prediction cache sits under the
 output root, or at the path given by `--cache-dir`.
+
+Compare P2 mapped and both Snake-SFS variants on the same validation split:
+
+```bash
+python yolo_detector/scripts/eval_conf_sweep.py \
+  --name snake_sfs_p2_ablation_960 \
+  --model p2_mapped p2_mapped/weights/best.pt \
+  --model p2_mapped_snake_sfs p2_mapped_snake_sfs/weights/best.pt \
+  --model p2_mapped_snake_sfs_p2_only p2_mapped_snake_sfs_p2_only/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
+  --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
+```

@@ -1,0 +1,54 @@
+# YOLO26n P2–P5 with Snake-SFS only on the P3-to-P2 FPN fusion.
+
+nc: 3
+end2end: true
+reg_max: 1
+scale: n
+scales:
+  # [depth, width, max_channels]
+  n: [0.50, 0.25, 1024]
+  s: [0.50, 0.50, 1024]
+  m: [0.50, 1.00, 512]
+  l: [1.00, 1.00, 512]
+  x: [1.00, 1.50, 512]
+
+backbone:
+  # [from, repeats, module, args]
+  - [-1, 1, Conv, [64, 3, 2]] # 0-P1/2
+  - [-1, 1, Conv, [128, 3, 2]] # 1-P2/4
+  - [-1, 2, C3k2, [256, false, 0.25]] # 2-P2/4
+  - [-1, 1, Conv, [256, 3, 2]] # 3-P3/8
+  - [-1, 2, C3k2, [512, false, 0.25]] # 4-P3/8
+  - [-1, 1, Conv, [512, 3, 2]] # 5-P4/16
+  - [-1, 2, C3k2, [512, true]] # 6-P4/16
+  - [-1, 1, Conv, [1024, 3, 2]] # 7-P5/32
+  - [-1, 2, C3k2, [1024, true]] # 8-P5/32
+  - [-1, 1, SPPF, [1024, 5, 3, true]] # 9
+  - [-1, 2, C2PSA, [1024]] # 10
+
+head:
+  - [-1, 1, nn.Upsample, [null, 2, nearest]] # 11
+  - [[-1, 6], 1, Concat, [1]] # 12 cat backbone P4
+  - [-1, 2, C3k2, [512, true]] # 13
+
+  - [-1, 1, nn.Upsample, [null, 2, nearest]] # 14
+  - [[-1, 4], 1, Concat, [1]] # 15 cat backbone P3
+  - [-1, 2, C3k2, [256, true]] # 16 P3/8
+
+  # SnakeSFS inputs: [Key/Value from FPN P3, Query from Backbone P2].
+  - [[16, 2], 1, SnakeSFS, [256, 256, 8, 5, [0, 45, 90, 135], 1.0, 1.0, 1024]] # 17
+  - [-1, 2, C3k2, [128, true]] # 18 P2/4
+
+  - [-1, 1, Conv, [128, 3, 2]] # 19
+  - [[-1, 16], 1, Concat, [1]] # 20 cat head P3
+  - [-1, 2, C3k2, [256, true]] # 21 P3/8
+
+  - [-1, 1, Conv, [256, 3, 2]] # 22
+  - [[-1, 13], 1, Concat, [1]] # 23 cat head P4
+  - [-1, 2, C3k2, [512, true]] # 24 P4/16
+
+  - [-1, 1, Conv, [512, 3, 2]] # 25
+  - [[-1, 10], 1, Concat, [1]] # 26 cat head P5
+  - [-1, 1, C3k2, [1024, true, 0.5, true]] # 27 P5/32
+
+  - [[18, 21, 24, 27], 1, Detect, [nc]] # Detect(P2, P3, P4, P5)

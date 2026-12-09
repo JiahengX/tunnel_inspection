@@ -1,0 +1,48 @@
+schema_version: 1
+experiment: p2_mapped_snake_sfs_p2_only
+
+model: yolo_detector/configs/models/yolo26_p2_snake_sfs_p2_only.yaml
+data: data/derived/yolo/augmented/data.yaml
+
+project: outputs/yolo/runs
+name: p2_mapped_snake_sfs_p2_only
+exist_ok: false
+
+weight_mapping:
+  source_sha256: 9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef
+  layers:
+    0: 0
+    1: 1
+    2: 2
+    3: 3
+    4: 4
+    5: 5
+    6: 6
+    7: 7
+    8: 8
+    9: 9
+    10: 10
+    11: 11
+    12: 12
+    13: 13
+    14: 14
+    15: 15
+    16: 16
+    17: 22
+    19: 24
+    20: 25
+    22: 27
+  detect:
+    source_layer: 23
+    target_layer: 28
+    branches: {0: 1, 1: 2, 2: 3}
+
+train:
+  epochs: 100
+  batch: 16
+  imgsz: 960
+  device: cuda:0
+  workers: 12
+  pretrained: checkpoints/weights/yolo26n.pt
+  use_weighted_sampler: false
+  weighted_sampler_reference_data: data/derived/yolo/original

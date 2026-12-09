@@ -297,3 +297,51 @@ python yolo_detector/scripts/evaluate.py \
   --model outputs/yolo/runs/p2_mapped_snake_sfs/weights/best.pt \
   --data data/derived/yolo/augmented/data.yaml
 ```
+
+### P3→P2 单路径消融
+
+根据已有三处替换实验的表现，部分置信度下裂缝召回率有所改善，但整体召回率、小裂缝召回率和水渍召回率下降。`p2_mapped_snake_sfs_p2_only` 用于检验仅替换最高分辨率的 P3→P2 融合能否改善细小裂缝检测，同时保留 P3、P4 的原始 FPN 融合。检测收益有待训练后验证。
+
+| 路径 | 模块与层号 | 960 输入下的输出 C×H×W |
+|---|---|---|
+| P5→P4 | L11 Upsample → L12 Concat（L6 侧向）→ L13 C3k2 | 128×60×60 |
+| P4→P3 | L14 Upsample → L15 Concat（L4 侧向）→ L16 C3k2 | 64×120×120 |
+| P3→P2 | L17 Snake-SFS（L16 Key/Value、L2 Query）→ L18 C3k2 | L17 为 64×240×240，L18 为 32×240×240 |
+| PAN | L19–L27，拼接侧支依次为 L16、L13、L10 | P3、P4、P5 分别为 64×120×120、128×60×60、256×30×30 |
+| Detect | L28 接收 L18、L21、L24、L27 | stride 4、8、16、32，分类隐藏通道 32 |
+
+Backbone L0–L10、两条上层 FPN 路径和 PAN 的结构沿用 `p2_mapped`。L17 复用三处替换版 P3→P2 的全部配置，包括 8 个 Head、每 Head 5 点、0°/45°/90°/135°、采样间距和最大单步偏移 1.0、每块 1024 Query 及训练期分块重算。数据、训练和评估设置与对照一致。
+
+官方层 L0–L16 原位映射，L17→L22、L19→L24、L20→L25、L22→L27，Detect L23→L28。P3–P5 分支索引仍为 `{0: 1, 1: 2, 2: 3}`。原先在三处替换版跳过的官方 L13 和 L16 首层卷积均可加载。L17 Snake-SFS 和 P2 专用路径仍使用模型初始化。
+
+三组均用 Ultralytics 8.4.101、同一份官方初始权重和 960×960 单图 FP32 重新测量。
+
+| 实验 | 迁移张量 | 参数量 | Profiler GFLOPs | CPU 前向与反向进程峰值 RSS |
+|---|---:|---:|---:|---:|
+| `p2_mapped` | 588/902 | 2,516,504 | 16.960 | 1,222.4 MiB |
+| `p2_mapped_snake_sfs_p2_only` | 588/932 | 2,601,952 | 23.187 | 1,460.8 MiB |
+| `p2_mapped_snake_sfs` | 586/993 | 3,271,280 | 30.498 | 1,529.0 MiB |
+
+Profiler 未计入 `grid_sample` 的双线性插值和采样点归约，单路径版约另有 0.144 GFLOPs，三处替换版约另有 0.234 GFLOPs。单路径版比对照多 85,448 个参数和 6.228 Profiler GFLOPs，比三处替换版少 669,328 个参数和 7.311 Profiler GFLOPs。
+
+按 batch 16 和 1024 Query 分块估算，单路径版的 FP32 采样值每块为 20 MiB，三处替换版的 P3、P4 每块均为 40 MiB。两版 P2 完整采样点权重张量均约为 140.6 MiB，并保留分块梯度重算。这些是单张量开销。当前环境无 CUDA，GPU 训练峰值显存、AMP 和 batch 16 的 OOM 风险仍待实测。
+
+相关单元测试 27 项通过，1 项 CUDA 测试跳过。960×960 CPU 单图前向和反向均通过，两套 Detect 分支各有 76,500 个位置。单路径版的偏移预测权重梯度有限且非零，范数为 0.0412。已验证上层 FPN、PAN、四尺度 Detect 和官方映射权重，未启动正式训练或数据集评估。
+
+在项目根目录执行，运行目录为 `outputs/yolo/runs/p2_mapped_snake_sfs_p2_only`。
+
+```bash
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs_p2_only.yaml
+```
+
+三个 checkpoint 齐备后，使用同一验证集、分辨率和置信度评估参数。比较 `metrics.csv` 的整体、Crack 和 Water stain Recall，以及 `size_buckets.csv` 中 Crack 的 small 分桶。
+
+```bash
+python yolo_detector/scripts/eval_conf_sweep.py \
+  --name snake_sfs_p2_ablation_960 \
+  --model p2_mapped p2_mapped/weights/best.pt \
+  --model p2_mapped_snake_sfs p2_mapped_snake_sfs/weights/best.pt \
+  --model p2_mapped_snake_sfs_p2_only p2_mapped_snake_sfs_p2_only/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
+  --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
+```

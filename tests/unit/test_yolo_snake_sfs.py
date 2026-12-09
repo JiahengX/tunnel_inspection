@@ -162,15 +162,49 @@ def test_p3_to_p2_zero_offsets_map_query_centers_to_key_pixels():
     torch.testing.assert_close(actual, torch.tensor([[[8.75]]]))
 
 
-def test_p2_snake_sfs_full_resolution_and_gradients():
+def test_p2_only_replaces_one_fusion_and_keeps_control_settings():
+    experiments = ROOT / "yolo_detector/configs/experiments"
+    control = load_yaml(experiments / "p2_mapped.yaml")
+    all_snake = load_yaml(experiments / "p2_mapped_snake_sfs.yaml")
+    name = "p2_mapped_snake_sfs_p2_only"
+    p2_only = load_yaml(experiments / f"{name}.yaml")
+    assert p2_only["name"] == p2_only["experiment"] == name
+    for key in ("schema_version", "train", "data", "project", "exist_ok"):
+        assert p2_only[key] == control[key]
+
+    base_model = load_yaml(ROOT / control["model"])
+    model = load_yaml(ROOT / p2_only["model"])
+    head = model.pop("head")
+    base_head = base_model.pop("head")
+    assert model == base_model
+    assert head[:6] == base_head[:6]
+    assert head[6] == [[16, 2], *load_yaml(ROOT / all_snake["model"])["head"][4][1:]]
+    for old, new in zip(base_head[8:], head[7:], strict=True):
+        source = [index - 1 if index >= 19 else index for index in old[0]] if isinstance(old[0], list) else old[0]
+        assert new == [source, *old[1:]]
+
+    mapping = p2_only["weight_mapping"]
+    control_mapping = control["weight_mapping"]
+    assert mapping["source_sha256"] == control_mapping["source_sha256"]
+    assert mapping["layers"] == {
+        source: target - 1 if target >= 19 else target for source, target in control_mapping["layers"].items()
+    }
+    assert mapping["detect"] == {**control_mapping["detect"], "target_layer": 28}
+
+
+@pytest.mark.parametrize("p2_only", [False, True], ids=["all-fusions", "p2-only"])
+def test_p2_snake_sfs_full_resolution_and_gradients(p2_only):
     pytest.importorskip("ultralytics")
-    path = ROOT / "yolo_detector/configs/models/yolo26_p2_snake_sfs.yaml"
+    filename = "yolo26_p2_snake_sfs_p2_only.yaml" if p2_only else "yolo26_p2_snake_sfs.yaml"
+    path = ROOT / "yolo_detector/configs/models" / filename
     model = load_yolo(path).model.eval()
     snake_layers = [layer for layer in model.model if isinstance(layer, SnakeSFS)]
-    assert [layer.f for layer in snake_layers] == [[10, 6], [12, 4], [14, 2]]
+    assert [(layer.i, layer.f) for layer in snake_layers] == (
+        [(17, [16, 2])] if p2_only else [(11, [10, 6]), (13, [12, 4]), (15, [14, 2])]
+    )
     assert model.stride.tolist() == [4, 8, 16, 32]
     detect = model.model[-1]
-    assert detect.f == [16, 19, 22, 25]
+    assert detect.f == ([18, 21, 24, 27] if p2_only else [16, 19, 22, 25])
     for family in (detect.cv3, detect.one2one_cv3):
         assert [branch[0][1].conv.out_channels for branch in family] == [32] * 4
     fusions, detect_shapes = [], []
@@ -188,11 +222,12 @@ def test_p2_snake_sfs_full_resolution_and_gradients():
     for hook in hooks:
         hook.remove()
     assert torch.isfinite(predictions).all()
-    assert fusions == [
+    expected_fusions = [
         [(256, 30, 30), (128, 60, 60), (128, 60, 60)],
         [(128, 60, 60), (128, 120, 120), (128, 120, 120)],
         [(64, 120, 120), (64, 240, 240), (64, 240, 240)],
     ]
+    assert fusions == (expected_fusions[-1:] if p2_only else expected_fusions)
     assert detect_shapes == [(32, 240, 240), (64, 120, 120), (128, 60, 60), (256, 30, 30)]
 
     model.train()
@@ -203,5 +238,6 @@ def test_p2_snake_sfs_full_resolution_and_gradients():
     raw = outputs["one2many"]
     (raw["boxes"].square().mean() + raw["scores"].square().mean()).backward()
     for layer in snake_layers:
-        grad = layer.step_offsets.weight.grad
-        assert grad is not None and torch.isfinite(grad).all() and torch.count_nonzero(grad)
+        for parameter in (layer.step_offsets.weight, layer.query_conv[0].weight, layer.key_conv[0].weight):
+            grad = parameter.grad
+            assert grad is not None and torch.isfinite(grad).all() and torch.count_nonzero(grad)
