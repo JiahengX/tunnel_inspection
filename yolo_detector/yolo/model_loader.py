@@ -23,20 +23,25 @@ def resolve_run_checkpoint(path: Path) -> Path:
     return path
 
 
-def _register_snake_sfs_parser(tasks, snake_sfs) -> None:
+def _register_snake_sfs_parser(tasks) -> None:
     original = tasks.parse_model
     if getattr(original, "_supports_snake_sfs", False):
         return
 
-    # Reuse the native CBFuse branch: it supports multiple inputs and tracks
-    # the last input's output width (our Query). Keep the alias private.
+    from yolo_detector.yolo.yolo.sfs import ResidualSnakeSFS, SnakeSFS
+
+    # CBFuse tracks the last input's width: Query for direct fusion, Concat for residual.
+    variants = {"SnakeSFS": SnakeSFS, "ResidualSnakeSFS": ResidualSnakeSFS}
+
     def parse_model(config, ch, verbose=True):
         layers = config["backbone"] + config["head"]
-        if not any(layer[2] == "SnakeSFS" for layer in layers):
+        used = {layer[2] for layer in layers} & variants.keys()
+        if not used:
             return original(config, ch, verbose)
-        if any(layer[2] == "CBFuse" for layer in layers):
-            raise ValueError("A Snake-SFS model reserves the native CBFuse slot")
-        namespace = {**original.__globals__, "CBFuse": snake_sfs, "SnakeSFS": snake_sfs}
+        if len(used) > 1 or any(layer[2] == "CBFuse" for layer in layers):
+            raise ValueError("The native CBFuse slot can handle only one fusion type per model")
+        variant = used.pop()
+        namespace = {**original.__globals__, "CBFuse": variants[variant], variant: variants[variant]}
         parse_snake_sfs = FunctionType(original.__code__, namespace, argdefs=original.__defaults__)
         config = deepcopy(config)
         scales = config.get("scales")
@@ -45,7 +50,7 @@ def _register_snake_sfs_parser(tasks, snake_sfs) -> None:
         else:
             width, maximum = config.get("width_multiple", 1.0), float("inf")
         for _, _, layer, args in config["backbone"] + config["head"]:
-            if layer == "SnakeSFS":
+            if layer == variant:
                 args[:2] = [tasks.make_divisible(min(channels, maximum) * width, 8) for channels in args[:2]]
         return parse_snake_sfs(config, ch, verbose)
 
@@ -60,10 +65,9 @@ def load_yolo(model_path: str | Path):
         from ultralytics.nn import tasks
 
         from yolo_detector.yolo.lfp import LFP
-        from yolo_detector.yolo.yolo.sfs import SnakeSFS
 
         tasks.LFP = LFP  # The native parser treats LFP as a channel-preserving layer.
-        _register_snake_sfs_parser(tasks, SnakeSFS)
+        _register_snake_sfs_parser(tasks)
     checkpoint = Path(model_path)
     resolved = resolve_run_checkpoint(checkpoint)
     return YOLO(str(model_path) if resolved == checkpoint else str(resolved))

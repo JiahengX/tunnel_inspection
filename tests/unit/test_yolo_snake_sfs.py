@@ -8,7 +8,10 @@ torch = pytest.importorskip("torch")
 
 from yolo_detector.yolo.model_loader import load_yolo
 from yolo_detector.yolo.trainer import ROOT, load_yaml
-from yolo_detector.yolo.yolo.sfs import SnakeSFS, query_centers, sample_points
+from yolo_detector.yolo.yolo.sfs import ResidualSnakeSFS, SnakeSFS, query_centers, sample_points
+
+
+RESIDUAL_CONFIG = ROOT / "yolo_detector/configs/experiments/p2_mapped_snake_sfs_p2_only_residual.yaml"
 
 
 def test_zero_offsets_follow_assigned_directions_and_spacing():
@@ -160,6 +163,132 @@ def test_p3_to_p2_zero_offsets_map_query_centers_to_key_pixels():
     weights = torch.tensor([[[[0., 0., 1., 0., 0.]]]])
     actual = layer._sample_chunk(key, center, query, weights)
     torch.testing.assert_close(actual, torch.tensor([[[8.75]]]))
+
+
+def test_residual_preserves_p2_mapped_graph_and_initialization_rules():
+    base = load_yaml(RESIDUAL_CONFIG.with_name("p2_mapped.yaml"))
+    direct = load_yaml(RESIDUAL_CONFIG.with_name("p2_mapped_snake_sfs_p2_only.yaml"))
+    config = load_yaml(RESIDUAL_CONFIG)
+    for key in ("schema_version", "train", "data", "project", "exist_ok"):
+        assert config[key] == base[key]
+    assert config["name"] == RESIDUAL_CONFIG.stem and not config["exist_ok"]
+    mapping = base["weight_mapping"]
+    assert config["weight_mapping"] == {
+        **mapping,
+        "layers": {src: dst + 1 if dst >= 19 else dst for src, dst in mapping["layers"].items()},
+        "detect": {**mapping["detect"], "target_layer": 30},
+    }
+    expected = load_yaml(ROOT / base["model"])
+    args = load_yaml(ROOT / direct["model"])["head"][6][3]
+    expected["head"].insert(8, [[16, 2, 18], 1, "ResidualSnakeSFS", args])
+    expected["head"][-1][0] = [20, 23, 26, 29]
+    assert load_yaml(ROOT / config["model"]) == expected
+
+
+def test_residual_full_resolution_matches_shared_p2_mapped_weights():
+    pytest.importorskip("ultralytics")
+    from ultralytics.nn.tasks import DetectionModel
+
+    base = load_yolo(ROOT / load_yaml(RESIDUAL_CONFIG.with_name("p2_mapped.yaml"))["model"]).model.eval()
+    path = ROOT / load_yaml(RESIDUAL_CONFIG)["model"]
+    model = load_yolo(path).model.eval()
+    layers = model.model
+    for index, original in enumerate(base.model):
+        target = layers[index if index < 19 else index + 1]
+        target.load_state_dict(original.state_dict(), strict=True)
+    fusion = layers[19]
+    assert isinstance(fusion, ResidualSnakeSFS) and fusion.f == [16, 2, 18]
+    assert fusion.alpha.shape == () and fusion.alpha.requires_grad and fusion.alpha.item() == 0
+    assert fusion.proj.kernel_size == (1, 1) and fusion.proj.bias is None
+    assert torch.count_nonzero(fusion.proj.weight)
+    assert model.stride.tolist() == [4, 8, 16, 32]
+    assert layers[30].f == [20, 23, 26, 29]
+    seen = {}
+
+    def record_shape(name):
+        def capture(module, inputs, output):
+            seen[name] = tuple(output.shape[1:])
+            if module is fusion:
+                assert torch.equal(output, inputs[0][2])
+        return capture
+
+    observed = {i: layers[i] for i in (2, 16, 18, 19, 20, 23, 26, 29)}
+    observed.update(snake=fusion.snake_sfs, projection=fusion.proj)
+    hooks = [module.register_forward_hook(record_shape(name)) for name, module in observed.items()]
+    image = torch.rand(1, 3, 960, 960)
+    with torch.inference_mode():
+        expected, base_raw = base(image)
+        predictions, raw = model(image)
+    for hook in hooks:
+        hook.remove()
+    assert seen == {
+        2: (64, 240, 240), 16: (64, 120, 120), 18: (128, 240, 240), 19: (128, 240, 240),
+        "snake": (64, 240, 240), "projection": (128, 240, 240),
+        20: (32, 240, 240), 23: (64, 120, 120), 26: (128, 60, 60), 29: (256, 30, 30),
+    }
+    assert torch.equal(predictions, expected) and torch.isfinite(predictions).all()
+    for branch in ("one2many", "one2one"):
+        for field, channels in (("boxes", 4), ("scores", 3)):
+            assert raw[branch][field].shape == (1, channels, 76500)
+            assert torch.equal(raw[branch][field], base_raw[branch][field])
+
+    scaled = DetectionModel({**load_yaml(path), "scale": "s"}, verbose=False).model[19]
+    assert (scaled.proj.in_channels, scaled.proj.out_channels) == (128, 256)
+
+
+@pytest.mark.parametrize("device,dtype", [("cpu", torch.bfloat16), ("cuda", torch.float16)])
+def test_residual_signed_alpha_with_autocast(device, dtype):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    layer = ResidualSnakeSFS(16, 24).to(device).eval()
+    p3 = torch.randn(1, 24, 4, 5, device=device, dtype=dtype)
+    p2 = torch.randn(1, 16, 8, 10, device=device, dtype=dtype)
+    base = torch.cat((torch.nn.functional.interpolate(p3, scale_factor=2), p2), dim=1)
+    with torch.no_grad(), torch.autocast(device_type=device, dtype=dtype):
+        layer.alpha.fill_(-0.5)
+        expected = base - 0.5 * layer.proj(layer.snake_sfs([p3, p2]))
+        actual = layer([p3, p2, base])
+    assert actual.dtype == dtype
+    torch.testing.assert_close(actual, expected)
+
+
+def test_residual_two_backward_passes_and_eval_checkpoint(tmp_path):
+    pytest.importorskip("ultralytics")
+    from yolo_detector.yolo.evaluator import YOLOEvaluator
+
+    wrapper = load_yolo(ROOT / load_yaml(RESIDUAL_CONFIG)["model"])
+    model = wrapper.model.train()
+    fusion = model.model[19]
+    image = torch.rand(2, 3, 160, 160)  # 40×40 P2 queries exercise checkpointed chunks.
+
+    def backward():
+        raw = model(image)["one2many"]
+        (raw["scores"].square().mean() + raw["boxes"].square().mean()).backward()
+
+    backward()
+    assert torch.isfinite(fusion.alpha.grad) and fusion.alpha.grad != 0
+    for name, parameter in fusion.named_parameters():
+        if name != "alpha":
+            assert parameter.grad is not None and torch.count_nonzero(parameter.grad) == 0
+
+    with torch.no_grad():
+        fusion.alpha.add_(-0.125 * fusion.alpha.grad.sign())
+    model.zero_grad(set_to_none=True)
+    backward()
+    for layer in (fusion.proj, fusion.snake_sfs.step_offsets, fusion.snake_sfs.query_conv[0],
+                  fusion.snake_sfs.key_conv[0], fusion.snake_sfs.attention_weights):
+        grad = layer.weight.grad
+        assert grad is not None and torch.isfinite(grad).all() and torch.count_nonzero(grad)
+
+    checkpoint = tmp_path / "residual.pt"
+    wrapper.save(checkpoint)
+    restored = YOLOEvaluator(model_path=checkpoint).model.model.eval()
+    loaded = restored.model[19]
+    assert torch.equal(loaded.alpha, fusion.alpha)
+    assert torch.equal(loaded.proj.weight, fusion.proj.weight.half().float())
+    with torch.inference_mode():
+        prediction, _ = restored(image)
+    assert torch.isfinite(prediction).all()
 
 
 def test_p2_only_replaces_one_fusion_and_keeps_control_settings():

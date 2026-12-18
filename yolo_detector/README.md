@@ -31,6 +31,7 @@ python yolo_detector/scripts/train.py
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs_p2_only.yaml
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs_p2_only_residual.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_3scale.yaml
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/baseline_lfp.yaml
@@ -67,6 +68,12 @@ Use the current experiment name as the sweep label to align plots and tables.
 at P5→P4 and P4→P3. Both use the same official checkpoint and training settings
 as `p2_mapped` and write to separate run directories. See the
 [network and validation notes](../docs/yolo26/yolo_detector_modification_plan.md#7-p2-mapped--snake-sfs).
+
+`p2_mapped_snake_sfs_p2_only_residual` keeps all three original FPN fusions.
+At P3→P2, it adds a projected Snake-SFS correction to the original Concat
+before C3k2. The learnable scalar `alpha` starts at zero. Each run saves
+`weight_mapping.json` at initialization and appends the live model's
+one-based epoch and signed alpha to `residual_stats.csv` after each epoch.
 
 The LFP experiment uses the same pretrained checkpoint and training settings
 with four independent Haar-based purification layers. Use the project training
@@ -130,14 +137,15 @@ Reports go to `outputs/yolo/eval/sweep/<name>`. Repeated runs with the same
 name use a separate directory. The shared prediction cache sits under the
 output root, or at the path given by `--cache-dir`.
 
-Compare P2 mapped and both Snake-SFS variants on the same validation split:
+Compare P2 mapped and the three Snake-SFS variants on the same validation split:
 
 ```bash
 python yolo_detector/scripts/eval_conf_sweep.py \
-  --name snake_sfs_p2_ablation_960 \
+  --name snake_sfs_p2_residual_960 \
   --model p2_mapped p2_mapped/weights/best.pt \
   --model p2_mapped_snake_sfs p2_mapped_snake_sfs/weights/best.pt \
   --model p2_mapped_snake_sfs_p2_only p2_mapped_snake_sfs_p2_only/weights/best.pt \
+  --model p2_mapped_snake_sfs_p2_only_residual p2_mapped_snake_sfs_p2_only_residual/weights/best.pt \
   --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
   --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
 ```

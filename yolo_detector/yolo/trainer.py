@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import platform
@@ -16,6 +17,7 @@ import yaml
 from yolo_detector.dataset_config import ORIGINAL_DATASET_DIR
 from yolo_detector.sampling.weighted_sampler import install_weighted_sampler_patch
 from yolo_detector.yolo.model_loader import load_yolo
+from yolo_detector.yolo.yolo.sfs import ResidualSnakeSFS
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -112,6 +114,16 @@ def _write_json(path: Path, value: Any) -> None:
         file_obj.write("\n")
 
 
+def _write_residual_stats(trainer: Any) -> None:
+    # Ultralytics rebuilds the model during setup. Read the live parameter, not the initial wrapper or EMA.
+    layer = next(module for module in trainer.model.modules() if isinstance(module, ResidualSnakeSFS))
+    with (Path(trainer.save_dir) / "residual_stats.csv").open("a", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        if stream.tell() == 0:
+            writer.writerow(("epoch", "alpha"))
+        writer.writerow((trainer.epoch + 1, layer.alpha.detach().item()))
+
+
 class YOLOTrainer:
     def __init__(self, config_path: str | Path = DEFAULT_CONFIG) -> None:
         self.config_path = resolve_project_path(config_path).resolve()
@@ -167,6 +179,8 @@ class YOLOTrainer:
 
         self.model.add_callback("on_train_start", write_run_inputs)
         self.model.add_callback("on_train_end", write_final_metrics)
+        if any(isinstance(layer, ResidualSnakeSFS) for layer in getattr(self.model.model, "model", ())):
+            self.model.add_callback("on_train_epoch_end", _write_residual_stats)
 
     def train(self, **overrides: Any):
         train_cfg = dict(self.config.get("train", {}))

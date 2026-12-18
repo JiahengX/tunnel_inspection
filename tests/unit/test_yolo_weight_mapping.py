@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ torch = pytest.importorskip("torch")
 from yolo_detector.yolo.trainer import ROOT, YOLOTrainer, _sha256, load_yaml
 from yolo_detector.yolo import weight_mapping
 from yolo_detector.yolo.model_loader import load_yolo
-from yolo_detector.yolo.yolo.sfs import SnakeSFS
+from yolo_detector.yolo.yolo.sfs import ResidualSnakeSFS, SnakeSFS
 from yolo_detector.yolo.weight_mapping import DETECT_BRANCHES, map_pretrained_weights
 
 
@@ -155,6 +156,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
         ("p2_mapped_lfp_3scale", 3, 908, 588),
         ("p2_mapped_snake_sfs", 0, 993, 586),
         ("p2_mapped_snake_sfs_p2_only", 0, 932, 588),
+        ("p2_mapped_snake_sfs_p2_only_residual", 0, 934, 588),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(
@@ -185,7 +187,7 @@ def test_training_initialization_keeps_mapped_weights(
             for key, value in model.model[index].state_dict().items():
                 initialized_lfp[f"model.{index}.{key}"] = value.clone()
         for index, module in enumerate(model.model):
-            if isinstance(module, SnakeSFS):
+            if isinstance(module, (SnakeSFS, ResidualSnakeSFS)):
                 for key, value in module.state_dict().items():
                     initialized_sfs[f"model.{index}.{key}"] = value.clone()
         return apply_mapping(source, model, mapping)
@@ -207,8 +209,11 @@ def test_training_initialization_keeps_mapped_weights(
         assert report["summary"]["target_tensors"] == expected_target
         assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_new.keys()
         if "_snake_sfs" in experiment:
-            p2_only = experiment.endswith("_p2_only")
-            assert len(initialized_sfs) == (30 if p2_only else 91)
+            p2_only = "_p2_only" in experiment
+            expected_sfs = 30 if p2_only else 91
+            if experiment.endswith("_residual"):
+                expected_sfs += 2  # projection weight and scalar alpha
+            assert len(initialized_sfs) == expected_sfs
             neck_mismatches = {
                 entry["source"] for group in report["mappings"] for entry in group["skipped"]
                 if entry["source"].startswith(("model.13.", "model.16."))
@@ -219,6 +224,13 @@ def test_training_initialization_keeps_mapped_weights(
                     key = f"model.{index}.cv1.conv.weight"
                     assert torch.equal(state[key], source_state[key])
         self.run_callbacks("on_train_start")
+        if experiment.endswith("_residual"):
+            layer = self.model.model[19]
+            assert layer.alpha.item() == 0
+            for self.epoch, value in enumerate((0.125, -0.25)):
+                with torch.no_grad():
+                    layer.alpha.fill_(value)
+                self.run_callbacks("on_train_epoch_end")
         raise InitializationChecked
 
     monkeypatch.setattr(engine_model.checks, "check_pip_update_available", lambda: None)
@@ -230,6 +242,14 @@ def test_training_initialization_keeps_mapped_weights(
         wrapper.train(device="cpu")
 
     run_dir = wrapper.model.trainer.save_dir
+    stats = run_dir / "residual_stats.csv"
+    if experiment.endswith("_residual"):
+        with stats.open(newline="", encoding="utf-8") as stream:
+            assert list(csv.DictReader(stream)) == [
+                {"epoch": "1", "alpha": "0.125"}, {"epoch": "2", "alpha": "-0.25"},
+            ]
+    else:
+        assert not stats.exists()
     metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["seed"] == 0
     if experiment in {"baseline_lfp", "p2_mapped_lfp_3scale"} or "_snake_sfs" in experiment:

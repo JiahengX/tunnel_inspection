@@ -159,3 +159,19 @@ class SnakeSFS(nn.Module):
         attention = self.output_proj(torch.cat(chunks, dim=1))
         fused = self.out_norm(query + query * attention)
         return fused.transpose(1, 2).reshape(batch, channels, height, width)
+
+
+class ResidualSnakeSFS(nn.Module):
+    """Add a zero-gated Snake-SFS correction to the original FPN concatenation."""
+
+    def __init__(self, query_channels: int, key_channels: int, *sampling_args) -> None:
+        super().__init__()
+        self.snake_sfs = SnakeSFS(query_channels, key_channels, *sampling_args)
+        # Concat joins the upsampled key and the query after width scaling.
+        self.proj = nn.Conv2d(query_channels, key_channels + query_channels, 1, bias=False)
+        self.alpha = nn.Parameter(torch.zeros(()))
+
+    def forward(self, features: list[Tensor]) -> Tensor:
+        p3, p2, base = features
+        residual = self.proj(self.snake_sfs([p3, p2]))
+        return base + self.alpha * residual

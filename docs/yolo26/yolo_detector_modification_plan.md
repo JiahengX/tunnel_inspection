@@ -345,3 +345,84 @@ python yolo_detector/scripts/eval_conf_sweep.py \
   --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
   --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
 ```
+
+## 8. P3→P2 残差 Snake-SFS 消融
+
+`p2_mapped_snake_sfs_p2_only_residual` 以 `p2_mapped` 为对照。在 L18 原始拼接特征上叠加蛇形采样分支，检验保留原始融合能否改善小裂缝召回，同时减少对其他类别的干扰。四组比较命令见 [YOLO README](../../yolo_detector/README.md#recall-oriented-confidence-sweep)。
+
+### 计算与监控
+
+L19 的输入顺序为 L16、L2、L18。Snake-SFS 使用 L16 作为 Key/Value，L2 作为 Query。它沿用 8 个 Head、每 Head 5 点、0°/45°/90°/135° 四个方向、间距 1.0、最大单步法向偏移 1.0、每块 1024 个 Query、混合精度和训练期分块重算。
+
+```python
+base = concat(upsample(p3), p2)
+snake = snake_sfs([p3, p2])
+residual = proj(snake)
+fused = base + alpha * residual
+p2_out = c3k2(fused)
+```
+
+两路名义通道按模型宽度分别缩放。投影使用无偏置的 1×1 Conv2d，输出宽度为两路实际通道数之和，使用 PyTorch 默认非零初始化。n 尺度下 Snake-SFS 输出 64×240×240，投影后为 128×240×240。独立标量 `alpha` 初始化为 0，允许取负值。每次前向均计算残差分支。首次反传时分支内部参数梯度为零，`alpha` 可从投影特征获得梯度。
+
+运行目录为 `outputs/yolo/runs/p2_mapped_snake_sfs_p2_only_residual`。训练初始化导出 `weight_mapping.json`，每个训练 epoch 结束后将从 1 开始的 epoch 和训练模型的 `alpha.detach().item()` 追加到 `residual_stats.csv`。这个数值反映残差系数，实际贡献还取决于投影特征的幅值。
+
+### 完整连接与尺寸
+
+以下为 YOLO26n、输入 3×960×960 时的实测尺寸，省略 batch 维度。
+
+| 层 | 模块 | 输入层 | 输出 C×H×W |
+|---|---|---|---|
+| L0 | Conv | 图像 | 16×480×480 |
+| L1 | Conv | L0 | 32×240×240 |
+| L2 | C3k2 | L1 | 64×240×240 |
+| L3 | Conv | L2 | 64×120×120 |
+| L4 | C3k2 | L3 | 128×120×120 |
+| L5 | Conv | L4 | 128×60×60 |
+| L6 | C3k2 | L5 | 128×60×60 |
+| L7 | Conv | L6 | 256×30×30 |
+| L8 | C3k2 | L7 | 256×30×30 |
+| L9 | SPPF | L8 | 256×30×30 |
+| L10 | C2PSA | L9 | 256×30×30 |
+| L11 | Upsample ×2 | L10 | 256×60×60 |
+| L12 | Concat | L11、L6 | 384×60×60 |
+| L13 | C3k2 | L12 | 128×60×60 |
+| L14 | Upsample ×2 | L13 | 128×120×120 |
+| L15 | Concat | L14、L4 | 256×120×120 |
+| L16 | C3k2 | L15 | 64×120×120 |
+| L17 | Upsample ×2 | L16 | 64×240×240 |
+| L18 | Concat | L17、L2 | 128×240×240 |
+| L19 | ResidualSnakeSFS | L16、L2、L18 | 128×240×240 |
+| L20 | C3k2 | L19 | 32×240×240 |
+| L21 | Conv | L20 | 32×120×120 |
+| L22 | Concat | L21、L16 | 96×120×120 |
+| L23 | C3k2 | L22 | 64×120×120 |
+| L24 | Conv | L23 | 64×60×60 |
+| L25 | Concat | L24、L13 | 192×60×60 |
+| L26 | C3k2 | L25 | 128×60×60 |
+| L27 | Conv | L26 | 128×30×30 |
+| L28 | Concat | L27、L10 | 384×30×30 |
+| L29 | C3k2 | L28 | 256×30×30 |
+| L30 | Detect | L20、L23、L26、L29 | stride 4、8、16、32 |
+
+两套 Detect 分支均有 76,500 个位置，原始框和分类分数分别为 B×4×76,500 和 B×3×76,500。
+
+### 权重、开销与验证
+
+实验沿用 `p2_mapped` 训练设置，包括增强数据集、960 输入、100 epochs、batch 16、12 workers、seed 0、deterministic 和关闭加权采样。官方 `checkpoints/weights/yolo26n.pt` 按 SHA-256 校验。L0–L16 原位迁移，另有 L17→L24、L19→L26、L20→L27、L22→L29、Detect L23→L30。两套 Detect 的 P3–P5 分支均按 `{0: 1, 1: 2, 2: 3}` 迁移。共迁移 300 个参数张量和 288 个缓冲区。其余 346 个张量中，102 个形状不匹配，18 个是通道不匹配的 BN 计数器，226 个没有对应来源。L19 的 32 个状态项和 P2 专用路径保留自身初始化。
+
+| 实验 | 迁移张量 | 参数量 | Profiler GFLOPs | CPU 进程峰值 RSS |
+|---|---:|---:|---:|---:|
+| `p2_mapped` | 588/902 | 2,516,504 | 16.960 | 1,425.0 MiB |
+| `p2_mapped_snake_sfs` | 586/993 | 3,271,280 | 30.498 | 1,767.1 MiB |
+| `p2_mapped_snake_sfs_p2_only` | 588/932 | 2,601,952 | 23.187 | 1,656.2 MiB |
+| `p2_mapped_snake_sfs_p2_only_residual` | 588/934 | 2,612,193 | 24.374 | 1,554.0 MiB |
+
+本表在 Ultralytics 8.4.101、PyTorch 2.9.1 下重新测量。GFLOPs 为 960 单图 FP32 前向的 PyTorch Profiler 计数，未覆盖全部算子。双线性插值与采样点归约在单路径两版约另需 0.144 GFLOPs，在三处替换版约另需 0.234 GFLOPs。残差版较 P2 mapped 增加 95,689 个参数和约 7.415 Profiler GFLOPs。
+
+RSS 为独立 CPU 进程首次 960 单图前向和反传的峰值，受内存分配器影响。batch 16 下单个 128×240×240 投影结果约占 450 MiB（FP32）或 225 MiB（FP16）。CUDA 峰值显存和 batch 16 的训练稳定性待实测。
+
+YOLO 单元测试通过 72 项，3 项 CUDA 测试因无可用设备跳过。对齐所有共享状态后，零系数模型在 960 输入下与 P2 mapped 的最终预测和两套原始输出逐值一致。独立 CPU 反传使用官方映射权重和合成输入，首次 alpha 梯度约为 −0.01411，投影权重梯度为零。将 alpha 设为 −0.125 后，偏移预测和投影权重梯度范数分别约为 0.00318、0.01362。已验证 CPU BF16、checkpoint 重载、评估入口、训练初始化和逐 epoch 记录。实际检测指标需训练后评估。
+
+```bash
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs_p2_only_residual.yaml
+```
