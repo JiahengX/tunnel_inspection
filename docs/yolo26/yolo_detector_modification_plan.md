@@ -426,3 +426,83 @@ YOLO 单元测试通过 72 项，3 项 CUDA 测试因无可用设备跳过。对
 ```bash
 python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_snake_sfs_p2_only_residual.yaml
 ```
+
+## 9. 四尺度 LFP 与 P2 残差蛇形采样
+
+`p2_mapped_lfp_snake_sfs_p2_only_residual` 补齐双因素消融的第四组。比较有无 LFP 时加入 P2 残差分支的效果，检验高频净化能否降低背景误检并保留细小裂缝召回。相同置信度下查看背景误检数、Crack 的 small 分桶召回及 GT Coverage，再按全部 FP 预算比较召回。检测收益待实测。
+
+L23 使用 L20 作为 Key/Value，L11 作为 Query，L22 作为主路径，计算 `L22 + alpha * proj(SnakeSFS([L20, L11]))`。蛇形分支输出 64×240×240，经 1×1 无偏置卷积投影到 128×240×240。alpha 从零开始。沿用四尺度 LFP 的独立参数和原残差分支的 8 个头、5 点、四方向、间距和最大偏移 1.0、1024 Query 分块与梯度重算。
+
+### 960×960 单图网络连接
+
+| 层 | 模块 | 输入 | 输出 C×H×W |
+|---|---|---|---|
+| L0 | Conv | 图像 | 16×480×480 |
+| L1 | Conv | L0 | 32×240×240 |
+| L2 | C3k2 | L1 | 64×240×240 |
+| L3 | Conv | L2 | 64×120×120 |
+| L4 | C3k2 | L3 | 128×120×120 |
+| L5 | Conv | L4 | 128×60×60 |
+| L6 | C3k2 | L5 | 128×60×60 |
+| L7 | Conv | L6 | 256×30×30 |
+| L8 | C3k2 | L7 | 256×30×30 |
+| L9 | SPPF | L8 | 256×30×30 |
+| L10 | C2PSA | L9 | 256×30×30 |
+| L11 | LFP | L2 | 64×240×240 |
+| L12 | LFP | L4 | 128×120×120 |
+| L13 | LFP | L6 | 128×60×60 |
+| L14 | LFP | L10 | 256×30×30 |
+| L15 | nn.Upsample | L14 | 256×60×60 |
+| L16 | Concat | L15、L13 | 384×60×60 |
+| L17 | C3k2 | L16 | 128×60×60 |
+| L18 | nn.Upsample | L17 | 128×120×120 |
+| L19 | Concat | L18、L12 | 256×120×120 |
+| L20 | C3k2 | L19 | 64×120×120 |
+| L21 | nn.Upsample | L20 | 64×240×240 |
+| L22 | Concat | L21、L11 | 128×240×240 |
+| L23 | ResidualSnakeSFS | L20、L11、L22 | 128×240×240 |
+| L24 | C3k2 | L23 | 32×240×240 |
+| L25 | Conv | L24 | 32×120×120 |
+| L26 | Concat | L25、L20 | 96×120×120 |
+| L27 | C3k2 | L26 | 64×120×120 |
+| L28 | Conv | L27 | 64×60×60 |
+| L29 | Concat | L28、L17 | 192×60×60 |
+| L30 | C3k2 | L29 | 128×60×60 |
+| L31 | Conv | L30 | 128×30×30 |
+| L32 | Concat | L31、L14 | 384×30×30 |
+| L33 | C3k2 | L32 | 256×30×30 |
+| L34 | Detect | L24、L27、L30、L33 | stride 4、8、16、32 |
+
+L34 两套分支的框和分类原始形状分别为 1×4×76,500、1×3×76,500。共享参数对齐且 alpha 为零时，预测和两套原始输出与四尺度 LFP 对照逐值相等。
+
+### 迁移与资源开销
+
+校验官方 `checkpoints/weights/yolo26n.pt` 的 SHA-256 后，L0–L10 原位加载，L11–L16→L15–L20，L17→L28、L19→L30、L20→L31、L22→L33，Detect L23→L34，两套分支均按 0→1、1→2、2→3 映射。四组实际迁移的 588 个来源一致。组合组包含 300 个参数张量和 288 个缓冲区，354 个保留初始化，其中形状不符 102 个、BN 通道不兼容 18 个、无映射 234 个。
+
+| 实验 | 参数量 | 相对 P2 mapped 增量 | GFLOPs | 相对增量 | CPU 峰值 RSS |
+|---|---:|---:|---:|---:|---:|
+| P2 mapped | 2,516,504 | 0 | 16.960 | 0 | 1414.8 MiB |
+| 四尺度 LFP | 2,516,900 | 396（0.016%） | 17.077 | 0.117（0.69%） | 1511.5 MiB |
+| P2 残差 | 2,612,193 | 95,689（3.80%） | 24.374 | 7.415（43.72%） | 1798.2 MiB |
+| 两者组合 | 2,612,589 | 96,085（3.82%） | 24.492 | 7.532（44.41%） | 1536.3 MiB |
+
+使用 Ultralytics 8.4.101、PyTorch 2.9.1、960 单图 FP32。PyTorch Profiler 前向计数未完整覆盖 grid_sample 双线性插值、归约、归一化、Softmax、偏移累积、Haar 子带重排和门控选择。RSS 为独立进程首次前向与反传峰值，受分配器影响。batch 16 时单个 P2 投影张量占 FP16 225 MiB 或 FP32 450 MiB，LFP 还会保留 FP32 小波中间量。存在 OOM 风险，CUDA 峰值与 AMP 稳定性待实测。
+
+YOLO 单元测试 74 项通过、3 项 CUDA 跳过。四个 LFP 梯度有效，960 单图官方映射模型首次 alpha 梯度约 −0.01605，alpha 设为 −0.125 后偏移和投影梯度范数约 0.00532 和 0.03351。合成样本通过 checkpoint 重载和置信度扫描。训练时在 `outputs/yolo/runs/p2_mapped_lfp_snake_sfs_p2_only_residual/` 记录 `weight_mapping.json`、`metadata.json`、逐轮 `residual_stats.csv`、`results.csv` 及 `weights/{best,last}.pt`。
+
+### 训练与四组统一评估
+
+```bash
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_snake_sfs_p2_only_residual.yaml
+```
+
+```bash
+python yolo_detector/scripts/eval_conf_sweep.py \
+  --name lfp_residual_factorial_960 \
+  --model p2_mapped p2_mapped/weights/best.pt \
+  --model p2_mapped_lfp p2_mapped_lfp/weights/best.pt \
+  --model p2_mapped_snake_sfs_p2_only_residual p2_mapped_snake_sfs_p2_only_residual/weights/best.pt \
+  --model p2_mapped_lfp_snake_sfs_p2_only_residual p2_mapped_lfp_snake_sfs_p2_only_residual/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
+  --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
+```

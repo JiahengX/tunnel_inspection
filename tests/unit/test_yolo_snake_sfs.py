@@ -370,3 +370,89 @@ def test_p2_snake_sfs_full_resolution_and_gradients(p2_only):
         for parameter in (layer.step_offsets.weight, layer.query_conv[0].weight, layer.key_conv[0].weight):
             grad = parameter.grad
             assert grad is not None and torch.isfinite(grad).all() and torch.count_nonzero(grad)
+
+
+def test_four_scale_lfp_residual_equivalence_gradients_and_reload(tmp_path):
+    pytest.importorskip("ultralytics")
+    from yolo_detector.yolo.evaluator import YOLOEvaluator
+    from yolo_detector.yolo.lfp import LFP
+
+    control = load_yaml(RESIDUAL_CONFIG.with_name("p2_mapped_lfp.yaml"))
+    config = load_yaml(RESIDUAL_CONFIG.with_name("p2_mapped_lfp_snake_sfs_p2_only_residual.yaml"))
+    assert config["train"] == {**control["train"], "deterministic": True, "amp": True, "optimizer": "auto"}
+    assert config["data"] == control["data"] and not config["exist_ok"]
+    mapping = control["weight_mapping"]
+    assert config["weight_mapping"] == {
+        **mapping,
+        "layers": {src: dst + 1 if dst >= 23 else dst for src, dst in mapping["layers"].items()},
+        "detect": {**mapping["detect"], "target_layer": 34},
+    }
+    expected = load_yaml(ROOT / control["model"])
+    args = load_yaml(ROOT / load_yaml(RESIDUAL_CONFIG)["model"])["head"][8][3]
+    expected["head"].insert(12, [[20, 11, 22], 1, "ResidualSnakeSFS", args])
+    expected["head"][-1][0] = [24, 27, 30, 33]
+    assert load_yaml(ROOT / config["model"]) == expected
+
+    reference = load_yolo(ROOT / control["model"]).model.eval()
+    wrapper = load_yolo(ROOT / config["model"])
+    model = wrapper.model.eval()
+    layers = model.model
+    for index, original in enumerate(reference.model):
+        layers[index if index < 23 else index + 1].load_state_dict(original.state_dict())
+    laterals = [layer for layer in layers if isinstance(layer, LFP)]
+    assert [layer.f for layer in laterals] == [2, 4, 6, 10]
+    assert len({id(p) for layer in laterals for p in layer.parameters()}) == 8
+    fusion = layers[23]
+    assert isinstance(fusion, ResidualSnakeSFS) and fusion.alpha.item() == 0
+    assert layers[32].f == [-1, 14] and layers[34].f == [24, 27, 30, 33]
+    assert model.stride.tolist() == [4, 8, 16, 32]
+
+    features = {}
+
+    def capture(layer, inputs, output):
+        features[layer.i] = output
+
+    def check_sampling_inputs(layer, inputs):
+        key, query = inputs[0]
+        assert key is features[20] and query is features[11]
+
+    hooks = [layers[i].register_forward_hook(capture) for i in (11, 20, 22, 23)]
+    hooks.append(fusion.snake_sfs.register_forward_pre_hook(check_sampling_inputs))
+    image = torch.rand(1, 3, 960, 960)
+    with torch.inference_mode():
+        prediction, raw = model(image)
+        original, original_raw = reference(image)
+    for hook in hooks:
+        hook.remove()
+    assert torch.equal(features[22], features[23])
+    assert torch.isfinite(prediction).all() and torch.equal(prediction, original)
+    for branch in ("one2many", "one2one"):
+        for field, channels in (("boxes", 4), ("scores", 3)):
+            values = raw[branch][field]
+            assert values.shape == (1, channels, 76500) and torch.isfinite(values).all()
+            assert torch.equal(values, original_raw[branch][field])
+    del features, reference, raw, original_raw
+
+    model.train()
+    for alpha in (0.0, -0.125):
+        model.zero_grad(set_to_none=True)
+        with torch.no_grad():
+            fusion.alpha.fill_(alpha)
+        output = model(image)["one2many"]
+        loss = output["boxes"].square().mean() + output["scores"].square().mean()
+        assert torch.isfinite(loss)
+        loss.backward()
+        assert torch.isfinite(fusion.alpha.grad) and fusion.alpha.grad != 0
+        for lateral in laterals:
+            for parameter in lateral.parameters():
+                assert torch.isfinite(parameter.grad).all() and torch.count_nonzero(parameter.grad)
+        for parameter in (fusion.proj.weight, fusion.snake_sfs.step_offsets.weight):
+            assert torch.isfinite(parameter.grad).all()
+            assert bool(torch.count_nonzero(parameter.grad)) == (alpha != 0)
+
+    checkpoint = tmp_path / "combined.pt"
+    wrapper.save(checkpoint)
+    restored = YOLOEvaluator(model_path=checkpoint).model.model.eval()
+    assert restored.model[23].alpha.item() == -0.125
+    with torch.inference_mode():
+        assert torch.isfinite(restored(image)[0]).all()

@@ -28,6 +28,7 @@ RUNS = {
     "p2_mapped_snake_sfs": (586, 26),
     "p2_mapped_snake_sfs_p2_only": (588, 28),
     "p2_mapped_snake_sfs_p2_only_residual": (588, 30),
+    "p2_mapped_lfp_snake_sfs_p2_only_residual": (588, 34),
 }
 
 

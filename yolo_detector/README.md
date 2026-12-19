@@ -149,3 +149,28 @@ python yolo_detector/scripts/eval_conf_sweep.py \
   --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
   --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
 ```
+
+## Four-scale LFP and residual Snake-SFS
+
+The fourth arm of the two-factor ablation adds a P3→P2 residual to
+`p2_mapped_lfp`. L23 takes FPN P3 (L20), purified P2 (L11) and Concat
+(L22). Compare small Crack recall and background false positives at equal
+confidence, then compare recall at equal total FP budgets. The model transfers
+588/942 tensors from official YOLO26n and has 2,612,589 parameters and 24.492
+profiler GFLOPs at 960. See the [layer table and measurements](../docs/yolo26/yolo_detector_modification_plan.md#9-四尺度-lfp-与-p2-残差蛇形采样).
+Run the sweep once all four checkpoints are available.
+
+```bash
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_snake_sfs_p2_only_residual.yaml
+```
+
+```bash
+python yolo_detector/scripts/eval_conf_sweep.py \
+  --name lfp_residual_factorial_960 \
+  --model p2_mapped p2_mapped/weights/best.pt \
+  --model p2_mapped_lfp p2_mapped_lfp/weights/best.pt \
+  --model p2_mapped_snake_sfs_p2_only_residual p2_mapped_snake_sfs_p2_only_residual/weights/best.pt \
+  --model p2_mapped_lfp_snake_sfs_p2_only_residual p2_mapped_lfp_snake_sfs_p2_only_residual/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
+  --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
+```

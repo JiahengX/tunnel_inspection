@@ -157,6 +157,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
         ("p2_mapped_snake_sfs", 0, 993, 586),
         ("p2_mapped_snake_sfs_p2_only", 0, 932, 588),
         ("p2_mapped_snake_sfs_p2_only_residual", 0, 934, 588),
+        ("p2_mapped_lfp_snake_sfs_p2_only_residual", 4, 942, 588),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(
@@ -221,11 +222,14 @@ def test_training_initialization_keeps_mapped_weights(
             assert neck_mismatches == (set() if p2_only else {"model.13.cv1.conv.weight", "model.16.cv1.conv.weight"})
             if p2_only:
                 for index in (13, 16):
-                    key = f"model.{index}.cv1.conv.weight"
-                    assert torch.equal(state[key], source_state[key])
+                    target_index = index + lfp_count
+                    assert torch.equal(
+                        state[f"model.{target_index}.cv1.conv.weight"],
+                        source_state[f"model.{index}.cv1.conv.weight"],
+                    )
         self.run_callbacks("on_train_start")
         if experiment.endswith("_residual"):
-            layer = self.model.model[19]
+            layer, = [module for module in self.model.model if isinstance(module, ResidualSnakeSFS)]
             assert layer.alpha.item() == 0
             for self.epoch, value in enumerate((0.125, -0.25)):
                 with torch.no_grad():
