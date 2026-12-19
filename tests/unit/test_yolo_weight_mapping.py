@@ -160,6 +160,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
         ("p2_mapped_lfp_snake_sfs_p2_only_residual", 4, 942, 588),
         ("p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual", 4, 946, 588),
         ("p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual", 4, 946, 588),
+        ("p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual", 4, 964, 588),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(
@@ -218,6 +219,8 @@ def test_training_initialization_keeps_mapped_weights(
                 expected_sfs += 2  # projection weight and scalar alpha
             if "_dynamic_mixed_" in experiment:
                 expected_sfs += 4  # Spiral grid, shared offsets, router weight and bias
+            if "_branch_aware_" in experiment:
+                expected_sfs += 18  # three bias-free Conv + BN blocks
             assert len(initialized_sfs) == expected_sfs
             neck_mismatches = {
                 entry["source"] for group in report["mappings"] for entry in group["skipped"]
@@ -240,7 +243,10 @@ def test_training_initialization_keeps_mapped_weights(
                     self.run_callbacks("on_train_epoch_start")
                     router = layer.snake_sfs.router
                     router.train()
-                    router(torch.zeros(1, router.in_channels, 3, 5))
+                    if "_branch_aware_" in experiment:
+                        router(torch.zeros(1, 48, 3, 5), torch.zeros(1, 16, 3, 5))
+                    else:
+                        router(torch.zeros(1, router.in_channels, 3, 5))
                 with torch.no_grad():
                     layer.alpha.fill_(value)
                 self.run_callbacks("on_train_epoch_end")

@@ -14,8 +14,10 @@ from yolo_detector.yolo.final_metrics import operating, report
 from yolo_detector.yolo.router_ablation import MODES, intervention
 from yolo_detector.yolo.trainer import YOLOTrainer
 from yolo_detector.yolo.model_loader import load_yolo
+from yolo_detector.yolo.yolo.sfs import BranchAwareSpatialRouter
 
 FINAL = "p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual"
+R2 = "p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual"
 MAIN = ("baseline", "p2_mapped", "p2_mapped_lfp", FINAL)
 CONFIG = sweep.PROJECT_ROOT / "yolo_detector/configs/experiments"
 BUDGETS = [("fp_per_image", v) for v in sweep.DEFAULT_FPPI] + [("total_fp", 20)]
@@ -77,8 +79,12 @@ def checkpoint(args, name, seed):
         for layer, (inputs, _, kind, _) in zip(model.model, layers):
             if layer.f != inputs or type(layer).__name__ != kind.split(".")[-1]:
                 raise ValueError(f"Layer {layer.i} does not match {cfg['model']}")
-        if "dynamic_mixed" in name and model.model[23].snake_sfs.snake_heads != (6 if name == FINAL else 4):
-            raise ValueError(f"Unexpected Router head allocation in {path}")
+        if "dynamic_mixed" in name:
+            sampling = model.model[23].snake_sfs
+            if sampling.snake_heads != (6 if name in (FINAL, R2) else 4):
+                raise ValueError(f"Unexpected Router head allocation in {path}")
+            if isinstance(sampling.router, BranchAwareSpatialRouter) != (name == R2):
+                raise ValueError(f"Unexpected Router type in {path}")
     elif len(model.model) != 24 or model.stride.tolist() != [8, 16, 32]:
         raise ValueError(f"Expected YOLO26 baseline in {path}")
     mapping = run / "weight_mapping.json"
@@ -183,7 +189,7 @@ def evaluate(args, jobs, out):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task", choices=["router", "test", "benchmark", "seeds", "summary"])
+    parser.add_argument("task", choices=["router", "val", "test", "benchmark", "seeds", "summary"])
     parser.add_argument("--models", nargs="+")
     parser.add_argument("--runs", type=Path, default=sweep.DEFAULT_MODELS_ROOT)
     parser.add_argument("--data", type=Path, default=sweep.AUGMENTED_DATA_YAML)
@@ -202,10 +208,13 @@ def main(argv=None):
         args.batch = 1 if args.task == "benchmark" else 16
     if min(args.seeds + [args.warmup]) < 0 or min(args.batch, args.iterations, args.imgsz) < 1 or args.imgsz % 32:
         parser.error("Invalid batch, iterations, warmup, seed or image size")
-    args.split = "val" if args.task in ("router", "benchmark") else "test"
-    args.models = args.models or (MAIN[1:] if args.task in ("seeds", "summary") else MAIN)
+    args.split = "val" if args.task in ("router", "benchmark", "val") else "test"
     if args.task == "router":
-        args.models = [FINAL]
+        args.models = args.models or [FINAL]
+        if len(args.models) != 1 or args.models[0] not in (FINAL, R2):
+            parser.error("Choose one 6S2P experiment for router ablation")
+    else:
+        args.models = args.models or (MAIN[1:] if args.task in ("seeds", "summary") else MAIN)
     if len(set(args.models)) != len(args.models) or len(set(args.seeds)) != len(args.seeds):
         parser.error("Duplicate models or seeds")
     for key in ("data", "runs", "output"):

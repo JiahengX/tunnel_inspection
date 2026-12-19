@@ -198,6 +198,31 @@ class SpatialRouter(nn.Conv2d):
         return super().forward(query_feature).softmax(dim=1, dtype=torch.float32)
 
 
+class BranchAwareSpatialRouter(nn.Module):
+    """Predict per-pixel group probabilities from pooled, unweighted head features."""
+
+    def __init__(self, snake_channels=48, spiral_channels=16):
+        super().__init__()
+
+        def compress(channels):
+            return nn.Sequential(nn.Conv2d(channels, 16, 1, bias=False), nn.BatchNorm2d(16))
+
+        self.snake = compress(snake_channels)
+        self.spiral = compress(spiral_channels)
+        self.local = nn.Sequential(nn.Conv2d(32, 16, 3, padding=1, bias=False),
+                                   nn.BatchNorm2d(16), nn.SiLU())
+        self.logits = nn.Conv2d(16, 2, 1)
+        nn.init.zeros_(self.logits.weight)
+        nn.init.zeros_(self.logits.bias)
+
+    def forward(self, snake: Tensor, spiral: Tensor) -> Tensor:
+        features = torch.cat((self.snake(snake), self.spiral(spiral)), dim=1)
+        return self.logits(self.local(features)).softmax(dim=1, dtype=torch.float32)
+
+
+ROUTER_TYPES = (SpatialRouter, BranchAwareSpatialRouter)
+
+
 class DynamicMixedSFS(SnakeSFS):
     """Share embeddings and one grid_sample per chunk across both sampling groups."""
 
@@ -213,7 +238,7 @@ class DynamicMixedSFS(SnakeSFS):
 
     def __init__(self, query_channels: int, key_channels: int, n_heads: int = 8, n_points: int = 5,
                  directions=(0., 45., 90., 135.), spacing=1., max_step_offset=1., chunk_size=1024,
-                 snake_heads=4):
+                 snake_heads=4, branch_aware=False):
         if n_heads != 8 or n_points != 5:
             raise ValueError("DynamicMixedSFS requires eight heads with five points")
         if not isinstance(snake_heads, int) or not 0 < snake_heads < n_heads:
@@ -230,7 +255,11 @@ class DynamicMixedSFS(SnakeSFS):
         self.register_buffer("spiral_base", grid)
         # MuSGD orthogonalizes 2-D matrices. Store (head, point*xy) and restore xy at sampling.
         self.shared_offsets_residual = nn.Parameter(torch.zeros_like(grid.flatten(1)))
-        self.router = SpatialRouter(query_channels)
+        if branch_aware:
+            split = self.snake_heads * (query_channels // n_heads)
+            self.router = BranchAwareSpatialRouter(split, query_channels - split)
+        else:
+            self.router = SpatialRouter(query_channels)
 
     def offsets_in_key_pixels(self, query: Tensor, dtype: torch.dtype) -> Tensor:
         snake = super().offsets_in_key_pixels(query, dtype)
@@ -239,10 +268,17 @@ class DynamicMixedSFS(SnakeSFS):
 
     def _route(self, sampled: Tensor, query_feature: Tensor) -> Tensor:
         # Match the row-major Query order, then scale contiguous groups of heads.
-        gates = self.router(query_feature).flatten(2).transpose(1, 2)
-        scales = (2 * gates).to(sampled.dtype)
         split = self.snake_heads * (sampled.shape[-1] // self.n_heads)
         snake, spiral = sampled.split((split, sampled.shape[-1] - split), dim=-1)
+        if isinstance(self.router, BranchAwareSpatialRouter):
+            # Chunks are already concatenated in row-major order. Restore both
+            # axes before the 3x3 convolution so it can see across chunk seams.
+            hw = query_feature.shape[-2:]
+            gates = self.router(snake.transpose(1, 2).unflatten(2, hw),
+                                spiral.transpose(1, 2).unflatten(2, hw))
+        else:
+            gates = self.router(query_feature)
+        scales = (2 * gates.flatten(2).transpose(1, 2)).to(sampled.dtype)
         return torch.cat((snake * scales[..., :1], spiral * scales[..., 1:]), dim=-1)
 
 

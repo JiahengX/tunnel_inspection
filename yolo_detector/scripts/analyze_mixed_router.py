@@ -24,7 +24,7 @@ from yolo_detector.dataset_config import AUGMENTED_DATA_YAML, CLASS_NAMES, SOURC
 from yolo_detector.yolo.evaluator import _dataset_split, _label_path, resolve_project_path
 from yolo_detector.yolo.model_loader import load_yolo
 from yolo_detector.yolo.router_stats import RouterStats
-from yolo_detector.yolo.yolo.sfs import SpatialRouter
+from yolo_detector.yolo.yolo.sfs import ROUTER_TYPES
 
 EXPERIMENT = "p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual"
 REGIONS = ("Background", *CLASS_NAMES)
@@ -156,7 +156,7 @@ def analyze(args):
     source = resolve_project_path(SOURCE_DATA_DIR)
     source_dir = source if data.resolve() == resolve_project_path(AUGMENTED_DATA_YAML).resolve() else None
     model = load_yolo(model_path).model.to(args.device).float().eval()
-    router, = [layer for layer in model.modules() if isinstance(layer, SpatialRouter)]
+    router, = [layer for layer in model.modules() if isinstance(layer, ROUTER_TYPES)]
     resize = LetterBox(new_shape=(args.imgsz, args.imgsz), auto=False, center=True)
     output = resolve_project_path(args.output_root) / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     output.mkdir(parents=True, exist_ok=False)

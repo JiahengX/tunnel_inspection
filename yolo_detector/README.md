@@ -314,3 +314,85 @@ settings. Summary requires all selected best.pt files and evaluates each on
 the locked test protocol. Per-seed tables accompany aggregate.csv,
 sizes_aggregate.csv and budgets_aggregate.csv with n, mean and sample standard
 deviation. Missing values are omitted and n=1 has no standard deviation.
+
+## R2 branch-aware 6S2P spatial routing
+
+The last argument of L23 enables R2. Omission retains the original Query router
+(R1), including old 4S4P checkpoints. After point-attention pooling, restore
+the complete row-major grid across chunks and split 48 Snake and 16 Spiral
+channels. Each group goes through a bias-free 1×1 convolution to 16 channels
+and BN. Concatenate the descriptors, then use a bias-free 3×3 convolution
+(32→16), BN, SiLU, a zero-initialized 1×1 convolution (16→2) and FP32 Softmax.
+The 3×3 sees across chunk boundaries. No additional sampling pass or detached
+branch input is needed. The two probabilities scale the original pooled groups
+by twice their values before concatenation and the shared output projection.
+
+At initialization both gates equal 0.5. With alpha zero only alpha receives
+a nonzero residual-branch gradient initially. Once alpha moves, the router's
+last convolution can learn. Gradients through its earlier layers require
+nonzero final weights. The optimizer, losses, four LFP paths, sampling,
+mapping and training schedule follow R1.
+
+| 960×960, one image | R1 | R2 |
+|---|---:|---:|
+| Router parameters | 130 | 5,762 |
+| Model parameters | 2,612,219 | 2,617,851 |
+| Partial GFLOPs | 24.4503 | 25.0880 |
+| Official tensors transferred | 588/946 | 588/964 |
+| CPU peak RSS (MiB) | 1561.9 | 1902.0 |
+
+Ultralytics 8.4.101 and PyTorch 2.9.1, FP32. Profiler counts are partial as
+described under Benchmark. All 588 source/target pairs match. RSS is a single
+independent-process measurement through first synthetic forward/backward,
+sensitive to allocator state. At batch 16 the concatenated 32×240×240
+descriptor alone takes 56.25 MiB in FP16 or 112.5 MiB in FP32. CUDA AMP,
+training peak VRAM and OOM risk remain unverified.
+
+### Design references
+
+- [ASFF](https://arxiv.org/abs/1911.09516) and [ASFF class](https://github.com/GOATmessi8/ASFF/blob/master/models/network_blocks.py#L245-L303)
+  motivated separate compression and joint spatial score prediction. Here
+  both inputs already share resolution and the weighted channels stay separate.
+- [SKNet](https://arxiv.org/abs/1903.06586) motivated Split, Fuse and Select.
+  The supplied upstream URL was unavailable. A [Caffe mirror](https://github.com/qianrenjian/SKNet-2/blob/17dd7086d4959be0c8c6ccce52e4fd8187836770/models/sknet50.prototxt)
+  shows global pooling, Softmax, Slice and Axpy. R2 retains spatial resolution.
+- [BDRNet §3.3](https://www.mdpi.com/2072-4292/18/12/1987)
+  discusses per-location routing across aligned features. No author code
+  verified. R2 uses learned projections instead of channel mean/max descriptors.
+- [DSCNet](https://arxiv.org/abs/2307.08388) and [DRIVE S3_DSCNet.py](https://github.com/YaoleiQi/DSCNet/blob/0e35b2b6ea748a5e8ce7557ea3e580b9951471d6/DSCNet_2D_opensource/Code/DRIVE/DSCNet/S3_DSCNet.py)
+  illustrate concatenating standard and directional snake responses. R2
+  routes two sampled feature groups without adding DSConv.
+
+### Run from the repository root
+
+Use val only for model selection. Compare standard mAP from candidates above
+0.001, class recall, F2 at 0.15, FPPI and size buckets. Router statistics
+and intervention differences help interpret detection results. The router
+command takes one 6S2P run and applies all eight modes after Softmax or at
+alpha. Omitting --models still selects R1. Use actual run directories if
+training produced a suffixed name.
+
+```bash
+R1=p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual
+R2=p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual
+
+python yolo_detector/scripts/train.py --config "yolo_detector/configs/experiments/$R2.yaml"
+
+python -m yolo_detector.scripts.final_experiments val --models "$R1" "$R2" --device cuda:0 --imgsz 960 --batch 16
+
+python yolo_detector/scripts/analyze_mixed_router.py \
+  --model "outputs/yolo/runs/$R2/weights/best.pt" \
+  --output-root "outputs/yolo/analysis/$R2" \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --device cuda:0
+
+python -m yolo_detector.scripts.final_experiments router --models "$R2" \
+  --device cuda:0 --imgsz 960 --batch 16 --shuffle-seed 0
+```
+
+Optional validation sweep (its threshold-specific AP is diagnostic):
+
+```bash
+python yolo_detector/scripts/eval_conf_sweep.py \
+  --model R1 "$R1/weights/best.pt" --model R2 "$R2/weights/best.pt" \
+  --name r1_r2_val --split val --imgsz 960 --batch 16 --device cuda:0
+```

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import torch
 
-from yolo_detector.yolo.yolo.sfs import SpatialRouter
+from yolo_detector.yolo.yolo.sfs import ROUTER_TYPES
 
 
 class RouterStats:
@@ -45,7 +45,7 @@ def start_router_epoch(trainer) -> None:
     # Ultralytics can restart the first epoch after reducing the batch size on OOM.
     if getattr(trainer, "router_handle", None) is not None:
         trainer.router_handle.remove()
-    router, = [module for module in trainer.model.modules() if isinstance(module, SpatialRouter)]
+    router, = [module for module in trainer.model.modules() if isinstance(module, ROUTER_TYPES)]
     trainer.router_stats = RouterStats()
 
     def observe(module, inputs, gates):

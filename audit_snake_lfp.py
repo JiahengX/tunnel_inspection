@@ -31,6 +31,7 @@ RUNS = {
     "p2_mapped_lfp_snake_sfs_p2_only_residual": (588, 34),
     "p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual": (588, 34),
     "p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual": (588, 34),
+    "p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual": (588, 34),
 }
 
 
