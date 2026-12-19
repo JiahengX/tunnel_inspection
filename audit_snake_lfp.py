@@ -29,6 +29,7 @@ RUNS = {
     "p2_mapped_snake_sfs_p2_only": (588, 28),
     "p2_mapped_snake_sfs_p2_only_residual": (588, 30),
     "p2_mapped_lfp_snake_sfs_p2_only_residual": (588, 34),
+    "p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual": (588, 34),
 }
 
 
@@ -142,7 +143,21 @@ def run_audit(runs):
               if x.get("source","").startswith(("model.13.", "model.16."))][:8])
         snap = read(path / "model.yaml")
         print("自定义层", [(i, x[2], x[0]) for i,x in enumerate(snap.get("backbone", [])+snap.get("head", []))
-              if x[2] in ("LFP", "SnakeSFS", "ResidualSnakeSFS")])
+              if x[2] in ("LFP", "SnakeSFS", "ResidualSnakeSFS", "ResidualDynamicMixedSFS")])
+        router_path = path / "router_stats.csv"
+        if "_dynamic_mixed_" in tag and not router_path.is_file():
+            print("缺少 router_stats.csv")
+        elif router_path.is_file():
+            with router_path.open(newline="", encoding="utf-8") as stream:
+                rows = list(csv.DictReader(stream))
+            invalid = []
+            for row in rows:
+                snake, spiral = float(row["snake_mean"]), float(row["spiral_mean"])
+                if not (0 <= snake <= 1 and 0 <= spiral <= 1 and abs(snake + spiral - 1) <= 1e-5
+                        and 0 <= float(row["entropy_nats"]) <= math.log(2) + 1e-5
+                        and all(0 <= float(row[k]) <= 0.50001 for k in ("snake_std", "spiral_std"))):
+                    invalid.append(row["epoch"])
+            print("Router 记录数、异常轮次、最后一轮", len(rows), invalid, rows[-1] if rows else None)
         checkpoint = path / "weights/best.pt"
         if checkpoint.is_file():
             found[path.name] = sha(checkpoint)

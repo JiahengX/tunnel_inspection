@@ -1,4 +1,4 @@
-"""Single-level dynamic snake sampling for the YOLO FPN.
+"""Single-level snake and spatially routed mixed sampling for the YOLO FPN.
 
 Implements NS-FPN §3.2 and the released `diff_cross_attns.py` fusion:
 https://github.com/mengduann/NS-FPN/blob/main/model/diff_cross_attns.py
@@ -50,6 +50,10 @@ class SnakeSFS(nn.Module):
 
     coordinate_buffers = ("offset_base", "offset_normals")
 
+    @property
+    def snake_heads(self) -> int:
+        return self.n_heads
+
     def __init__(
         self, query_channels: int, key_channels: int, n_heads: int = 8, n_points: int = 5,
         directions: tuple[float, ...] = (0.0, 45.0, 90.0, 135.0),
@@ -86,7 +90,7 @@ class SnakeSFS(nn.Module):
             nn.init.zeros_(projection.bias)
 
         self.center = (n_points - 1) // 2
-        self.directions = tuple(directions[head % len(directions)] for head in range(n_heads))
+        self.directions = tuple(directions[head % len(directions)] for head in range(self.snake_heads))
         self.spacing = spacing
         self.max_step_offset = max_step_offset
         angles = torch.deg2rad(torch.tensor(self.directions, dtype=torch.float64))
@@ -95,7 +99,7 @@ class SnakeSFS(nn.Module):
         steps = (torch.arange(n_points, dtype=torch.float64) - self.center) * spacing
         self.register_buffer("offset_base", (tangents[:, None] * steps[None, :, None]).float())
         self.register_buffer("offset_normals", torch.stack((-sin, cos), dim=-1).float())
-        self.step_offsets = nn.Linear(query_channels, n_heads * (n_points - 1))
+        self.step_offsets = nn.Linear(query_channels, self.snake_heads * (n_points - 1))
         nn.init.zeros_(self.step_offsets.weight)
         nn.init.zeros_(self.step_offsets.bias)
 
@@ -118,7 +122,7 @@ class SnakeSFS(nn.Module):
 
     def offsets_in_key_pixels(self, query: Tensor, dtype: torch.dtype) -> Tensor:
         """Return B×Q×heads×points×2 offsets before Key-resolution normalization."""
-        steps = self.step_offsets(query).unflatten(-1, (self.n_heads, self.n_points - 1))
+        steps = self.step_offsets(query).unflatten(-1, (self.snake_heads, self.n_points - 1))
         steps = steps.to(dtype).tanh() * self.max_step_offset
         left = steps[..., :self.center].flip(-1).cumsum(-1).flip(-1)
         right = steps[..., self.center:].cumsum(-1)
@@ -130,6 +134,9 @@ class SnakeSFS(nn.Module):
         offsets = self.offsets_in_key_pixels(query, values.dtype)
         key_h, key_w = values.shape[-2:]
         return sample_points(values, centers, offsets / offsets.new_tensor((key_w, key_h)), weights)
+
+    def _route(self, sampled: Tensor, query_feature: Tensor) -> Tensor:
+        return sampled
 
     def forward(self, features: list[Tensor]) -> Tensor:
         # The native YAML parser tracks the last input's channels for this layer.
@@ -156,7 +163,7 @@ class SnakeSFS(nn.Module):
             else:
                 sampled = self._sample_chunk(*chunk)
             chunks.append(sampled.to(query.dtype))
-        attention = self.output_proj(torch.cat(chunks, dim=1))
+        attention = self.output_proj(self._route(torch.cat(chunks, dim=1), query_feature))
         fused = self.out_norm(query + query * attention)
         return fused.transpose(1, 2).reshape(batch, channels, height, width)
 
@@ -164,9 +171,11 @@ class SnakeSFS(nn.Module):
 class ResidualSnakeSFS(nn.Module):
     """Add a zero-gated Snake-SFS correction to the original FPN concatenation."""
 
+    sampling_class = SnakeSFS
+
     def __init__(self, query_channels: int, key_channels: int, *sampling_args) -> None:
         super().__init__()
-        self.snake_sfs = SnakeSFS(query_channels, key_channels, *sampling_args)
+        self.snake_sfs = self.sampling_class(query_channels, key_channels, *sampling_args)
         # Concat joins the upsampled key and the query after width scaling.
         self.proj = nn.Conv2d(query_channels, key_channels + query_channels, 1, bias=False)
         self.alpha = nn.Parameter(torch.zeros(()))
@@ -175,3 +184,57 @@ class ResidualSnakeSFS(nn.Module):
         p3, p2, base = features
         residual = self.proj(self.snake_sfs([p3, p2]))
         return base + self.alpha * residual
+
+
+class SpatialRouter(nn.Conv2d):
+    """Per-position probabilities in Snake, Spiral order."""
+
+    def __init__(self, channels: int) -> None:
+        super().__init__(channels, 2, 1)
+        nn.init.zeros_(self.weight)
+        nn.init.zeros_(self.bias)
+
+    def forward(self, query_feature: Tensor) -> Tensor:
+        return super().forward(query_feature).softmax(dim=1, dtype=torch.float32)
+
+
+class DynamicMixedSFS(SnakeSFS):
+    """Share embeddings and one grid_sample per chunk across both sampling groups."""
+
+    coordinate_buffers = (*SnakeSFS.coordinate_buffers, "spiral_base")
+
+    @property
+    def snake_heads(self) -> int:
+        return self.n_heads // 2
+
+    def __init__(self, query_channels: int, key_channels: int, n_heads: int = 8, n_points: int = 5,
+                 directions=(0., 45., 90., 135.), spacing=1., max_step_offset=1., chunk_size=1024):
+        if n_heads != 8 or n_points != 5:
+            raise ValueError("DynamicMixedSFS uses four Snake and four Spiral heads with five points")
+        super().__init__(query_channels, key_channels, n_heads, n_points, directions,
+                         spacing, max_step_offset, chunk_size)
+        # Single-level generate_structured_grid from 44bc291, with local Spiral head indices.
+        heads = torch.arange(self.snake_heads, dtype=torch.float64)[:, None]
+        points = torch.arange(n_points, dtype=torch.float64)[None, :]
+        angle = math.tau * (heads / self.snake_heads + points / n_points)
+        radius = 1.0 + points
+        grid = torch.stack((radius * angle.cos(), radius * angle.sin()), dim=-1).float()
+        self.register_buffer("spiral_base", grid)
+        # MuSGD orthogonalizes 2-D matrices. Store (head, point*xy) and restore xy at sampling.
+        self.shared_offsets_residual = nn.Parameter(torch.zeros_like(grid.flatten(1)))
+        self.router = SpatialRouter(query_channels)
+
+    def offsets_in_key_pixels(self, query: Tensor, dtype: torch.dtype) -> Tensor:
+        snake = super().offsets_in_key_pixels(query, dtype)
+        spiral = self.spiral_base.to(dtype) + self.shared_offsets_residual.view_as(self.spiral_base).to(dtype)
+        return torch.cat((snake, spiral.expand_as(snake)), dim=2)
+
+    def _route(self, sampled: Tensor, query_feature: Tensor) -> Tensor:
+        # Match the row-major Query order, then scale contiguous groups of four heads.
+        gates = self.router(query_feature).flatten(2).transpose(1, 2)
+        scales = (2 * gates).to(sampled.dtype).unsqueeze(-1)
+        return (sampled.unflatten(-1, (2, -1)) * scales).flatten(2)
+
+
+class ResidualDynamicMixedSFS(ResidualSnakeSFS):
+    sampling_class = DynamicMixedSFS

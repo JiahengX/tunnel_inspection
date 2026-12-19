@@ -9,6 +9,8 @@
 
 三分类数据生成命令见 [YOLO Detector](yolo_detector/README.md#prepare-the-dataset)。
 
+P2 mapped + 四尺度 LFP 的动态 Snake + Spiral 残差消融实验见 [训练、统一置信度扫描与 Router 分析](yolo_detector/README.md#dynamic-mixed-sfs)。
+
 ## Inspection Agent CLI
 
 激活本地 Agent 环境并配置 DeepSeek：

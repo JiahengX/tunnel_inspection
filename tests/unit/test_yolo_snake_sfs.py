@@ -372,13 +372,16 @@ def test_p2_snake_sfs_full_resolution_and_gradients(p2_only):
             assert grad is not None and torch.isfinite(grad).all() and torch.count_nonzero(grad)
 
 
-def test_four_scale_lfp_residual_equivalence_gradients_and_reload(tmp_path):
+@pytest.mark.parametrize("sampling,layer_type", [
+    ("snake", "ResidualSnakeSFS"), ("dynamic_mixed", "ResidualDynamicMixedSFS"),
+])
+def test_four_scale_lfp_residual_equivalence_gradients_and_reload(tmp_path, sampling, layer_type):
     pytest.importorskip("ultralytics")
     from yolo_detector.yolo.evaluator import YOLOEvaluator
     from yolo_detector.yolo.lfp import LFP
 
     control = load_yaml(RESIDUAL_CONFIG.with_name("p2_mapped_lfp.yaml"))
-    config = load_yaml(RESIDUAL_CONFIG.with_name("p2_mapped_lfp_snake_sfs_p2_only_residual.yaml"))
+    config = load_yaml(RESIDUAL_CONFIG.with_name(f"p2_mapped_lfp_{sampling}_sfs_p2_only_residual.yaml"))
     assert config["train"] == {**control["train"], "deterministic": True, "amp": True, "optimizer": "auto"}
     assert config["data"] == control["data"] and not config["exist_ok"]
     mapping = control["weight_mapping"]
@@ -389,7 +392,7 @@ def test_four_scale_lfp_residual_equivalence_gradients_and_reload(tmp_path):
     }
     expected = load_yaml(ROOT / control["model"])
     args = load_yaml(ROOT / load_yaml(RESIDUAL_CONFIG)["model"])["head"][8][3]
-    expected["head"].insert(12, [[20, 11, 22], 1, "ResidualSnakeSFS", args])
+    expected["head"].insert(12, [[20, 11, 22], 1, layer_type, args])
     expected["head"][-1][0] = [24, 27, 30, 33]
     assert load_yaml(ROOT / config["model"]) == expected
 
@@ -403,6 +406,7 @@ def test_four_scale_lfp_residual_equivalence_gradients_and_reload(tmp_path):
     assert [layer.f for layer in laterals] == [2, 4, 6, 10]
     assert len({id(p) for layer in laterals for p in layer.parameters()}) == 8
     fusion = layers[23]
+    assert type(fusion).__name__ == layer_type
     assert isinstance(fusion, ResidualSnakeSFS) and fusion.alpha.item() == 0
     assert layers[32].f == [-1, 14] and layers[34].f == [24, 27, 30, 33]
     assert model.stride.tolist() == [4, 8, 16, 32]
@@ -446,7 +450,10 @@ def test_four_scale_lfp_residual_equivalence_gradients_and_reload(tmp_path):
         for lateral in laterals:
             for parameter in lateral.parameters():
                 assert torch.isfinite(parameter.grad).all() and torch.count_nonzero(parameter.grad)
-        for parameter in (fusion.proj.weight, fusion.snake_sfs.step_offsets.weight):
+        parameters = [fusion.proj.weight, fusion.snake_sfs.step_offsets.weight]
+        if sampling == "dynamic_mixed":
+            parameters.extend([fusion.snake_sfs.shared_offsets_residual, fusion.snake_sfs.router.weight])
+        for parameter in parameters:
             assert torch.isfinite(parameter.grad).all()
             assert bool(torch.count_nonzero(parameter.grad)) == (alpha != 0)
 

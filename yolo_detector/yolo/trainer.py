@@ -17,7 +17,8 @@ import yaml
 from yolo_detector.dataset_config import ORIGINAL_DATASET_DIR
 from yolo_detector.sampling.weighted_sampler import install_weighted_sampler_patch
 from yolo_detector.yolo.model_loader import load_yolo
-from yolo_detector.yolo.yolo.sfs import ResidualSnakeSFS
+from yolo_detector.yolo.router_stats import finish_router_epoch, start_router_epoch
+from yolo_detector.yolo.yolo.sfs import ResidualDynamicMixedSFS, ResidualSnakeSFS
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -179,8 +180,12 @@ class YOLOTrainer:
 
         self.model.add_callback("on_train_start", write_run_inputs)
         self.model.add_callback("on_train_end", write_final_metrics)
-        if any(isinstance(layer, ResidualSnakeSFS) for layer in getattr(self.model.model, "model", ())):
+        layers = getattr(self.model.model, "model", ())
+        if any(isinstance(layer, ResidualSnakeSFS) for layer in layers):
             self.model.add_callback("on_train_epoch_end", _write_residual_stats)
+        if any(isinstance(layer, ResidualDynamicMixedSFS) for layer in layers):
+            self.model.add_callback("on_train_epoch_start", start_router_epoch)
+            self.model.add_callback("on_train_epoch_end", finish_router_epoch)
 
     def train(self, **overrides: Any):
         train_cfg = dict(self.config.get("train", {}))

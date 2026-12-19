@@ -174,3 +174,28 @@ python yolo_detector/scripts/eval_conf_sweep.py \
   --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
   --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
 ```
+
+## Dynamic mixed SFS
+
+`p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual` changes only L23 of the four-scale LFP residual experiment. A zero-initialized spatial router on L11 softly weights four Snake and four Spiral heads before their shared output projection. See [geometry, weight mapping, costs and validation](../docs/yolo26/yolo_detector_modification_plan.md#10-p2-残差动态混合采样).
+
+Run from the repository root. Check `residual_stats.csv` and `router_stats.csv` alongside the checkpoint. Run the sweep after all four models have trained.
+
+```bash
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual.yaml
+
+python yolo_detector/scripts/eval_conf_sweep.py \
+  --name dynamic_mixed_sfs_960 \
+  --model p2_mapped p2_mapped/weights/best.pt \
+  --model p2_mapped_lfp p2_mapped_lfp/weights/best.pt \
+  --model lfp_snake p2_mapped_lfp_snake_sfs_p2_only_residual/weights/best.pt \
+  --model lfp_dynamic p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
+  --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
+
+python yolo_detector/scripts/analyze_mixed_router.py \
+  --model outputs/yolo/runs/p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --device cuda:0
+```
+
+The analysis uses the entire split and saves region and per-image CSV files, settings, heatmaps and overlays under `outputs/yolo/analysis/p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual/`. It reads original LabelMe polygons for the default dataset. Use `--mask-dir` for indexed PNG masks or JSON and `--visual-limit` to adjust the default 20 visualizations. Cross-class overlaps and padding are excluded. Box approximations are tagged in the output.

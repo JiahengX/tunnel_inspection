@@ -158,6 +158,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
         ("p2_mapped_snake_sfs_p2_only", 0, 932, 588),
         ("p2_mapped_snake_sfs_p2_only_residual", 0, 934, 588),
         ("p2_mapped_lfp_snake_sfs_p2_only_residual", 4, 942, 588),
+        ("p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual", 4, 946, 588),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(
@@ -209,11 +210,13 @@ def test_training_initialization_keeps_mapped_weights(
         assert report["summary"]["transferred_tensors"] == expected_transfer
         assert report["summary"]["target_tensors"] == expected_target
         assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_new.keys()
-        if "_snake_sfs" in experiment:
+        if "_sfs" in experiment:
             p2_only = "_p2_only" in experiment
             expected_sfs = 30 if p2_only else 91
             if experiment.endswith("_residual"):
                 expected_sfs += 2  # projection weight and scalar alpha
+            if "_dynamic_mixed_" in experiment:
+                expected_sfs += 4  # Spiral grid, shared offsets, router weight and bias
             assert len(initialized_sfs) == expected_sfs
             neck_mismatches = {
                 entry["source"] for group in report["mappings"] for entry in group["skipped"]
@@ -232,6 +235,11 @@ def test_training_initialization_keeps_mapped_weights(
             layer, = [module for module in self.model.model if isinstance(module, ResidualSnakeSFS)]
             assert layer.alpha.item() == 0
             for self.epoch, value in enumerate((0.125, -0.25)):
+                if "_dynamic_mixed_" in experiment:
+                    self.run_callbacks("on_train_epoch_start")
+                    router = layer.snake_sfs.router
+                    router.train()
+                    router(torch.zeros(1, router.in_channels, 3, 5))
                 with torch.no_grad():
                     layer.alpha.fill_(value)
                 self.run_callbacks("on_train_epoch_end")
@@ -247,6 +255,14 @@ def test_training_initialization_keeps_mapped_weights(
 
     run_dir = wrapper.model.trainer.save_dir
     stats = run_dir / "residual_stats.csv"
+    router_csv = run_dir / "router_stats.csv"
+    if "_dynamic_mixed_" in experiment:
+        with router_csv.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        assert [row["epoch"] for row in rows] == ["1", "2"]
+        assert all(float(row["snake_mean"]) == 0.5 for row in rows)
+    else:
+        assert not router_csv.exists()
     if experiment.endswith("_residual"):
         with stats.open(newline="", encoding="utf-8") as stream:
             assert list(csv.DictReader(stream)) == [

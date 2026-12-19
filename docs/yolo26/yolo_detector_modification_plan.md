@@ -506,3 +506,61 @@ python yolo_detector/scripts/eval_conf_sweep.py \
   --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
   --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
 ```
+
+## 10. P2 残差动态混合采样
+
+`p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual` 只改变第 9 节模型的 L23。实验检验局部特征能否帮助模型在连续轨迹与环绕采样间分配权重。应首先与四尺度 LFP + 残差 Snake 比较，再结合 P2 mapped 和 P2 mapped + LFP 评估收益。路由偏好和检测效果需要训练后分别验证。
+
+### 特征与坐标
+
+沿用第 9 节的完整层表。L20 提供 64×120×120 Key/Value，L11 提供净化后的 64×240×240 Query，L22 提供原始 128×240×240 Concat。L23 输出仍为 128×240×240。L24、L27、L30、L33 输入 L34 Detect，步幅为 4、8、16、32。
+
+1. 共享 Query、Key、Value 投影。8 个头每头 8 通道，分别对自己的 5 个点做 Softmax。头 0–3 沿 0°、45°、90°、135° 以 1 像素间隔采样。中心固定，Query 预测两侧法向步长，Tanh 限幅为 1，向两端累加。
+2. 头 4–7 复用历史提交 `44bc291` 的单层 `generate_structured_grid`。组内头号 h=0…3，点号 p=0…4。角度 θ=2π(h/4+p/5)，半径 r=1+p，偏移为 r(cos θ, sin θ) 加上每头每点的可学习二维残差。该残差零初始化，跨图像与 Query 共享。为兼容 MuSGD 的矩阵更新，参数存为 4×10，采样时还原为 4×5×2。
+3. 两组按 Key 宽、高归一化偏移，加到归一化 Query 像素中心。每 1024 个 Query 合用一次双线性 `grid_sample`，保持零填充、`align_corners=False`、FP32 坐标及分块反向重算。
+4. L11 直接经过零初始化的 1×1 卷积和通道 Softmax，输出 B×2×240×240。按 Query 的行优先顺序展开。聚合后的两组特征各为 B×57600×32。拼接 `[2 w_snake F_snake, 2 w_spiral F_spiral]` 后执行共享输出投影、`LayerNorm(query + query * attention)`，恢复空间维度。初始门值均为 0.5，两组始终计算。
+5. L23 返回 `L22 + alpha * proj(mixed)`。无偏置 1×1 投影将 64 通道变为 128 通道。可正可负的 alpha 初值为零。第一次反传仅 alpha 在该残差分支获得非零梯度，随后检测损失可更新两组偏移、Router 及投影。没有辅助损失或人工类别规则。
+
+### 初始化和训练记录
+
+实验继承原残差配置的增强集、训练参数及映射。使用官方 `checkpoints/weights/yolo26n.pt`，SHA256 为 `9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef`。原 L0–10 → L0–10，L11–16 → L15–20，L17/19/20/22 → L28/30/31/33，Detect L23 → L34，分支 0/1/2 → 1/2/3。四组的 588 个源张量名一致，两个残差模型的源与目标逐项一致。新模型迁移 588/946，其中 300 个参数张量、288 个缓冲区。跳过 102 个形状不匹配、18 个 BN 通道不兼容及 238 个未映射张量。四个 LFP 和整个 L23 保留自身初始化。
+
+训练输出在 `outputs/yolo/runs/p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual/`。保留 `weight_mapping.json` 与 `residual_stats.csv`。新增 `router_stats.csv`，每个 epoch 按训练批次的全部 P2 位置等权合并均值、总体标准差和平均熵 −Σ w log w（nats）。仅在采样重算区外的 Router 前向收集，脱离计算图，排除验证，重试 epoch 时重置。可运行 `python audit_snake_lfp.py` 检查映射与路由统计。
+
+### 960 单图开销与验证
+
+| 模型 | 参数量 | 前向 GFLOPs | CPU 峰值 RSS |
+|---|---:|---:|---:|
+| P2 mapped | 2,516,504 | 16.960 | 1424.8 MiB |
+| 加四尺度 LFP | 2,516,900 | 17.077 | 1502.1 MiB |
+| LFP + P2 残差 Snake | 2,612,589 | 24.492 | 1870.3 MiB |
+| LFP + P2 残差动态混合 | 2,611,719 | 24.390 | 1522.2 MiB |
+
+Ultralytics 8.4.101、PyTorch 2.9.1、FP32、独立 CPU 进程、seed 0。减少四头动态偏移预测的 1,040 个参数，增加 40 个螺旋偏移参数和 130 个 Router 参数，净减少 870 个（0.033%）。Profiler 估算减少 0.1015 GFLOPs（0.41%），未完整覆盖插值、Softmax、归一化和归约。RSS 为首次合成输入前向与反向的进程峰值，本次差 −348.1 MiB，分配器波动较大。batch 16 时 FP32 门值张量约 7.03 MiB，每块采样值约 20 MiB。未验证 CUDA、GPU AMP、显存峰值和 batch 16 的 OOM 风险。
+
+YOLO 单测 81 项通过，4 项因无 CUDA 跳过。960 全网前向及反传、共享权重下两路 Detect 与 LFP 对照逐值一致、分块梯度、CPU BF16、重载和路由统计均通过。官方映射后的合成输入首次 alpha 梯度约 −0.00353。用临时 checkpoint 和合成样本跑通四组置信度扫描，另以两张真实验证图检查多边形统计和可视化。以上仅验证实现。
+
+### AutoDL 使用
+
+从仓库根目录执行，训练完成且四份权重就绪后再扫描。若 Ultralytics 为重复运行分配了新目录，请按实际目录选择权重。
+
+```bash
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual.yaml
+
+python yolo_detector/scripts/eval_conf_sweep.py \
+  --name dynamic_mixed_sfs_960 \
+  --model p2_mapped p2_mapped/weights/best.pt \
+  --model p2_mapped_lfp p2_mapped_lfp/weights/best.pt \
+  --model lfp_snake p2_mapped_lfp_snake_sfs_p2_only_residual/weights/best.pt \
+  --model lfp_dynamic p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
+  --fppi 0.1 --fppi 0.5 --fppi 1 --fp-budget 20
+
+python yolo_detector/scripts/analyze_mixed_router.py \
+  --model outputs/yolo/runs/p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --device cuda:0
+```
+
+分析脚本仅推理。默认增强数据集自动查找 `data/current/data` 下的同名 LabelMe 多边形。可指定 `--mask-dir` 提供原尺寸同名索引 PNG（0 背景，1 裂缝，2 剥落，3 水渍，255 忽略）或 LabelMe JSON。优先使用显式 PNG，其次为多边形，也支持 YOLO 分割标签。仅有 YOLO 框时记录 `gt_box_approximation`，框内背景会影响解释。
+
+将 P2 权重按像素中心双线性映回原图，排除 LetterBox 填充。同类取并集，跨类重叠忽略，剩余未标注像素算背景。按原图像素加权，空区域不填数值。结果保存到 `outputs/yolo/analysis/p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual/<UTC时间>/` 的 `router_regions.csv`、`router_per_image.csv`、`settings.json`。默认对完整 split 统计，仅为前 20 张图保存 Snake 和 Spiral 热力图及叠加图，色标固定为 0–1。可用 `--visual-limit` 控制数量。
