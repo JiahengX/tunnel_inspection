@@ -161,3 +161,40 @@ def test_router_analysis_masks_boxes_letterbox_and_visuals(tmp_path):
     for name in ("snake", "spiral"):
         for view in ("heatmap", "overlay"):
             assert cv2.imread(str(output / "00000_a" / f"{name}_{view}.png")).shape == (32, 64, 3)
+
+
+def test_six_snake_two_spiral():
+    layer = DynamicMixedSFS(64, 64, directions=(0, 30, 60, 90, 120, 150), snake_heads=6, chunk_size=7)
+    assert layer.snake_heads == 6 and layer.spiral_heads == 2
+    assert layer.offset_base.shape == (6, 5, 2)
+    assert layer.spiral_base.shape == (2, 5, 2)
+    query = torch.randn(2, 64, 6, 8)
+    pooled = torch.randn(2, 48, 64)
+    assert torch.equal(layer._route(pooled, query), pooled)
+    with torch.no_grad():
+        layer.router.bias[0] = 1
+    gates = layer.router(query).flatten(2).transpose(1, 2)
+    expected = torch.cat((pooled[..., :48] * (2 * gates[..., :1]),
+                          pooled[..., 48:] * (2 * gates[..., 1:])), dim=-1)
+    torch.testing.assert_close(layer._route(pooled, query), expected)
+    offsets = layer.offsets_in_key_pixels(torch.zeros(2, 48, 64), torch.float32)
+    assert offsets.shape == (2, 48, 8, 5, 2)
+    out = layer([torch.randn(2, 64, 3, 4), query])
+    assert out.shape == query.shape
+    out.backward(torch.randn_like(out))
+    for param in (layer.router.weight, layer.step_offsets.weight, layer.shared_offsets_residual):
+        assert torch.isfinite(param.grad).all() and torch.count_nonzero(param.grad)
+
+
+def test_six_two_yaml():
+    pytest.importorskip("ultralytics")
+    config = load_yaml(ROOT / "yolo_detector/configs/experiments/p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual.yaml")
+    model = load_yolo(ROOT / config["model"]).model
+    layer = model.model[23]
+    assert layer.snake_sfs.snake_heads == 6
+    assert layer.snake_sfs.spiral_heads == 2
+    assert tuple(int(s) for s in model.stride) == (4, 8, 16, 32)
+    base = torch.randn(1, 128, 8, 8)
+    layer.eval()
+    with torch.no_grad():
+        assert torch.equal(layer([torch.randn(1, 64, 4, 4), torch.randn(1, 64, 8, 8), base]), base)

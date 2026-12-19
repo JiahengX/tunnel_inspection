@@ -205,18 +205,26 @@ class DynamicMixedSFS(SnakeSFS):
 
     @property
     def snake_heads(self) -> int:
-        return self.n_heads // 2
+        return getattr(self, "_snake_heads", self.n_heads // 2)
+
+    @property
+    def spiral_heads(self) -> int:
+        return self.n_heads - self.snake_heads
 
     def __init__(self, query_channels: int, key_channels: int, n_heads: int = 8, n_points: int = 5,
-                 directions=(0., 45., 90., 135.), spacing=1., max_step_offset=1., chunk_size=1024):
+                 directions=(0., 45., 90., 135.), spacing=1., max_step_offset=1., chunk_size=1024,
+                 snake_heads=4):
         if n_heads != 8 or n_points != 5:
-            raise ValueError("DynamicMixedSFS uses four Snake and four Spiral heads with five points")
+            raise ValueError("DynamicMixedSFS requires eight heads with five points")
+        if not isinstance(snake_heads, int) or not 0 < snake_heads < n_heads:
+            raise ValueError("Both sampling groups must contain at least one head")
+        self._snake_heads = snake_heads
         super().__init__(query_channels, key_channels, n_heads, n_points, directions,
                          spacing, max_step_offset, chunk_size)
         # Single-level generate_structured_grid from 44bc291, with local Spiral head indices.
-        heads = torch.arange(self.snake_heads, dtype=torch.float64)[:, None]
+        heads = torch.arange(self.spiral_heads, dtype=torch.float64)[:, None]
         points = torch.arange(n_points, dtype=torch.float64)[None, :]
-        angle = math.tau * (heads / self.snake_heads + points / n_points)
+        angle = math.tau * (heads / self.spiral_heads + points / n_points)
         radius = 1.0 + points
         grid = torch.stack((radius * angle.cos(), radius * angle.sin()), dim=-1).float()
         self.register_buffer("spiral_base", grid)
@@ -227,13 +235,15 @@ class DynamicMixedSFS(SnakeSFS):
     def offsets_in_key_pixels(self, query: Tensor, dtype: torch.dtype) -> Tensor:
         snake = super().offsets_in_key_pixels(query, dtype)
         spiral = self.spiral_base.to(dtype) + self.shared_offsets_residual.view_as(self.spiral_base).to(dtype)
-        return torch.cat((snake, spiral.expand_as(snake)), dim=2)
+        return torch.cat((snake, spiral.expand(*snake.shape[:2], -1, -1, -1)), dim=2)
 
     def _route(self, sampled: Tensor, query_feature: Tensor) -> Tensor:
-        # Match the row-major Query order, then scale contiguous groups of four heads.
+        # Match the row-major Query order, then scale contiguous groups of heads.
         gates = self.router(query_feature).flatten(2).transpose(1, 2)
-        scales = (2 * gates).to(sampled.dtype).unsqueeze(-1)
-        return (sampled.unflatten(-1, (2, -1)) * scales).flatten(2)
+        scales = (2 * gates).to(sampled.dtype)
+        split = self.snake_heads * (sampled.shape[-1] // self.n_heads)
+        snake, spiral = sampled.split((split, sampled.shape[-1] - split), dim=-1)
+        return torch.cat((snake * scales[..., :1], spiral * scales[..., 1:]), dim=-1)
 
 
 class ResidualDynamicMixedSFS(ResidualSnakeSFS):

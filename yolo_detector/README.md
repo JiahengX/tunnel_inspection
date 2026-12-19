@@ -199,3 +199,26 @@ python yolo_detector/scripts/analyze_mixed_router.py \
 ```
 
 The analysis uses the entire split and saves region and per-image CSV files, settings, heatmaps and overlays under `outputs/yolo/analysis/p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual/`. It reads original LabelMe polygons for the default dataset. Use `--mask-dir` for indexed PNG masks or JSON and `--visual-limit` to adjust the default 20 visualizations. Cross-class overlaps and padding are excluded. Box approximations are tagged in the output.
+
+
+### 6 Snake + 2 Spiral ablation
+
+The independent `p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual` experiment keeps eight heads and five points per head, using six Snake directions (0, 30, 60, 90, 120, 150 degrees) and two Spiral heads. Router gates still scale each group by twice its probability; the channel split is 48/16. The original 4:4 YAML and checkpoint format remain supported. Both head allocation and direction density change, so this is not an isolated head-count ablation.
+
+```bash
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual.yaml
+
+python yolo_detector/scripts/eval_conf_sweep.py --name mixed_6s2p_960 \
+  --model p2_mapped p2_mapped/weights/best.pt \
+  --model p2_mapped_lfp_snake_sfs_p2_only_residual p2_mapped_lfp_snake_sfs_p2_only_residual/weights/best.pt \
+  --model p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual/weights/best.pt \
+  --model p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual/weights/best.pt \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --batch 16 --device cuda:0 \
+  --conf-floor 0.001 --threshold 0.001 --threshold 0.003 --threshold 0.005 --threshold 0.01 --threshold 0.03 --threshold 0.05 --threshold 0.1 --threshold 0.15 --threshold 0.2 --threshold 0.25 --threshold 0.3 --threshold 0.4 --threshold 0.5 \
+  --fppi 0.1 --fppi 0.5 --fppi 1 --fppi 3 --fppi 5 --fppi 10 --fp-budget 20
+
+python yolo_detector/scripts/analyze_mixed_router.py \
+  --model outputs/yolo/runs/p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual/weights/best.pt \
+  --output-root outputs/yolo/analysis/p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual \
+  --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --device cuda:0
+```
