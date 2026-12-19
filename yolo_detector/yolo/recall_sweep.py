@@ -103,13 +103,22 @@ def matrix_metrics(matrix: np.ndarray) -> dict:
 
 def native_ap(images: list[ImageDetections], active_masks: list[np.ndarray]) -> tuple[float, float]:
     """Reuse native validation AP and matching on the retained detections."""
+    result = native_curves(images, active_masks)
+    if result is None:
+        return 0.0, 0.0
+    ap = result[5]
+    return float(ap[:, 0].mean()), float(ap.mean())
+
+
+def native_curves(images, active_masks):
+    """Full Ultralytics per-class AP and curves for a given candidate set."""
     import torch
     from ultralytics.engine.validator import BaseValidator
     from ultralytics.utils.metrics import ap_per_class
 
     gt = np.concatenate([image.gt_classes for image in images])
     if not gt.size or not any(mask.any() for mask in active_masks):
-        return 0.0, 0.0
+        return None
     settings = SimpleNamespace(iouv=torch.linspace(0.5, 0.95, 10))
     correct = [
         BaseValidator.match_predictions(
@@ -118,16 +127,15 @@ def native_ap(images: list[ImageDetections], active_masks: list[np.ndarray]) -> 
         ).numpy()
         for image, active in zip(images, active_masks)
     ]
-    ap = ap_per_class(
+    return ap_per_class(
         np.concatenate(correct),
         np.concatenate([image.scores[active] for image, active in zip(images, active_masks)]),
         np.concatenate([image.classes[active] for image, active in zip(images, active_masks)]),
         gt,
-    )[5]
-    return float(ap[:, 0].mean()), float(ap.mean())
+    )
 
 
-def evaluate_threshold(images: list[ImageDetections], conf: float, match_iou: float, size_edges: tuple):
+def evaluate_threshold(images: list[ImageDetections], conf: float, match_iou: float, size_edges: tuple, *, compute_ap=True):
     matrix = np.zeros((NC + 1, NC + 1), dtype=np.int64)
     size_counts = np.zeros((NC, len(SIZE_NAMES), 3), dtype=np.int64)  # GT, TP, covered
     active_masks = []
@@ -142,7 +150,7 @@ def evaluate_threshold(images: list[ImageDetections], conf: float, match_iou: fl
         for index, (class_id, bucket) in enumerate(zip(image.gt_classes, buckets)):
             size_counts[class_id, bucket] += (1, index in correct_gt, covered[index])
     metrics = matrix_metrics(matrix)
-    map50, map50_95 = native_ap(images, active_masks)
+    map50, map50_95 = native_ap(images, active_masks) if compute_ap else (None, None)
     metrics.update({
         "map50": map50, "map50_95": map50_95,
         "fp_per_image": safe_ratio(metrics["total_fp_count"], len(images)),

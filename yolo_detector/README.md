@@ -222,3 +222,95 @@ python yolo_detector/scripts/analyze_mixed_router.py \
   --output-root outputs/yolo/analysis/p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual \
   --data data/derived/yolo/augmented/data.yaml --split val --imgsz 960 --device cuda:0
 ```
+
+## Final YOLO experiments
+
+Run from the repository root with Ultralytics 8.4.101. The default four models are
+`baseline`, `p2_mapped`, `p2_mapped_lfp` and
+`p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual`.
+Each uses `outputs/yolo/runs/<name>/weights/best.pt`. Historical `p2_lfp` paths
+are resolved automatically. Each invocation creates a fresh directory under
+`outputs/yolo/eval/final`. Settings include checkpoint SHA256, model YAML,
+experiment config and available training snapshots. A missing snapshot limits
+verification of historical training conditions. Check warnings before publication.
+
+### 1. Router ablation on validation
+
+```bash
+python -m yolo_detector.scripts.final_experiments router --device cuda:0 --imgsz 960 --batch 16 --shuffle-seed 0
+```
+
+Dynamic measures the global per-position gate mean over validation batches after
+warmup (including padded grid cells). Fixed Mean reuses it. Image Mean averages
+each image separately. Spatial Shuffle applies one seeded permutation to both
+channels of each image. Fixed Equal, Snake Only and Spiral Only use (0.5,0.5),
+(1,0) and (0,1). All modes retain the 2× multiplier and 48/16 channel split.
+No Residual temporarily zeros alpha. Both samplers still execute. The prediction
+cache separates modes, splits, data fingerprints, checkpoint hashes, settings,
+shuffle seeds and calibration values. See sweep.csv for additional working points.
+
+### 2. Locked test evaluation
+
+```bash
+python -m yolo_detector.scripts.final_experiments test --device cuda:0 --imgsz 960 --batch 16
+```
+
+Optional six-model comparison (also accepted by benchmark):
+
+```bash
+python -m yolo_detector.scripts.final_experiments test --device cuda:0 --models \
+  baseline p2_mapped p2_mapped_lfp \
+  p2_mapped_lfp_snake_sfs_p2_only_residual \
+  p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual \
+  p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual
+```
+
+- metrics.csv gives P/R/F1/F2 at score > 0.15 and IoU ≥ 0.50. Macro averages
+  classes, weighted uses GT support and micro pools counts. FP includes wrong
+  classes and duplicates. confusion.csv and confusion.png use predicted rows.
+- Standard AP and curves.png use native matching on all candidates above 0.001,
+  with IoU 0.50 through 0.95 for mAP. Read overall mAP from the macro row.
+  Curves are descriptive. Do not tune thresholds on test.
+- sizes.csv gives GT, TP, FN, recall and coverage by class and overall.
+  Boundaries are 32 and 96 resized pixels of square-root GT area.
+- budgets.csv calibrates 0.1, 0.5 and 1 FP/image and 20 total FP on **val**.
+  It reports recall and achieved FP/FPPI on the requested split using frozen
+  validation thresholds. Test cost can exceed the validation budget. Both val
+  and test must exist and have disjoint image paths. results.json mirrors CSV tables.
+
+### 3. Benchmark
+
+```bash
+python -m yolo_detector.scripts.final_experiments benchmark --device cuda:0 --imgsz 960 --batch 1 --precision fp32 --warmup 50 --iterations 200
+```
+
+Use fp16 on CUDA for a separate run. Each scope times a full batch after setup
+and warmup, synchronizing CUDA before and after each iteration. FPS counts images.
+Forward uses preprocessed device tensors. End-to-end starts with the same decoded
+validation images in RAM, includes preprocessing, transfer, inference and
+postprocessing, and excludes disk access. Peak allocated CUDA MiB includes model
+and resident tensors. CPU runs leave GPU fields empty. Parameters are counted
+before fusion. Trainable parameters follow the default training freeze rule
+(excluding fixed DFL), since exported checkpoints can clear requires_grad.
+Single-image FP32 CPU profiler GFLOPs are partial. counted_ops shows coverage.
+Router convolution and some Haar arithmetic are counted. DWT/IDWT rearrangement,
+grid_sample interpolation, dynamic coordinate construction, cumulative offsets,
+normalization, softmax and reductions are not fully represented.
+
+### 4. Seed replication and summary
+
+```bash
+python -m yolo_detector.scripts.final_experiments seeds --seeds 0 1 2
+# Only the next command launches training. It uses each experiment YAML's device and batch.
+python -m yolo_detector.scripts.final_experiments seeds --seeds 0 1 2 --execute
+# After training completes
+python -m yolo_detector.scripts.final_experiments summary --seeds 0 1 2 --device cuda:0 --imgsz 960 --batch 16
+```
+
+The three default seed experiments exclude baseline. Seed 0 always reuses the
+original run. Existing directories including incomplete runs are skipped.
+New runs append _seed1 or _seed2 and retain the original mapping and training
+settings. Summary requires all selected best.pt files and evaluates each on
+the locked test protocol. Per-seed tables accompany aggregate.csv,
+sizes_aggregate.csv and budgets_aggregate.csv with n, mean and sample standard
+deviation. Missing values are omitted and n=1 has no standard deviation.

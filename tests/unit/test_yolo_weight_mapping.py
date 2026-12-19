@@ -159,6 +159,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
         ("p2_mapped_snake_sfs_p2_only_residual", 0, 934, 588),
         ("p2_mapped_lfp_snake_sfs_p2_only_residual", 4, 942, 588),
         ("p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual", 4, 946, 588),
+        ("p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual", 4, 946, 588),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(
