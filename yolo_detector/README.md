@@ -396,3 +396,89 @@ python yolo_detector/scripts/eval_conf_sweep.py \
   --model R1 "$R1/weights/best.pt" --model R2 "$R2/weights/best.pt" \
   --name r1_r2_val --split val --imgsz 960 --batch 16 --device cuda:0
 ```
+
+## Val diagnostics
+
+Run from the repository root with Ultralytics 8.4.101. Diagnostics read
+`outputs/yolo/runs/<experiment>/weights/best.pt`. The defaults compare
+`mixed62` and `r2` on the first eight val images, with errors and features,
+CPU FP32, square 960 LetterBox, batch 1, confidence > 0.15 and IoU ≥ 0.50.
+Supply experiment YAML stems or these shortcuts.
+
+| Shortcut | Experiment |
+|---|---|
+| baseline | baseline |
+| p2 | p2_mapped |
+| lfp | p2_mapped_lfp |
+| snake | p2_mapped_lfp_snake_sfs_p2_only_residual |
+| mixed44 | p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual |
+| mixed62 | p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual |
+| r2 | p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual |
+
+For Snake without LFP use `p2_mapped_snake_sfs_p2_only_residual` or the
+direct-fusion experiment stem. Select only models with available weights.
+
+```bash
+python yolo_detector/scripts/diagnose_model.py \
+  --models baseline p2 lfp snake mixed44 mixed62 r2 \
+  --tasks errors features --device cuda:0 --batch 1 --limit 8 --visual-limit 4
+
+python yolo_detector/scripts/diagnose_model.py \
+  --models snake mixed44 mixed62 r2 \
+  --tasks sampling --device cuda:0 --batch 1 --limit 4
+
+python yolo_detector/scripts/diagnose_model.py \
+  --models mixed62 r2 --tasks parameters gradients \
+  --device cuda:0 --batch 1 --offset 0 --limit 2
+```
+
+Use `--offset` and `--limit` to process contiguous subsets in manifest order.
+Zero limit selects all remaining val images. Keep gradient batches small.
+Models run sequentially, full feature maps are offloaded to CPU for one
+batch, and only compact CKA descriptors persist across models. Sampling
+adds one forward pass per head per SFS layer per batch. Parameter-only
+analysis uses CPU and requires no val images. Override `--data`, `--runs`,
+`--output`, `--imgsz` or `--conf` as needed. Each invocation creates a fresh
+`outputs/yolo/analysis/diagnostics/val-*/` directory. Start with `report.md`,
+`settings.json` (checkpoint hashes, paths and configuration) and `results.json`.
+Tables also have individual CSV files. Missing or undefined measurements are blank.
+
+- **Errors**. Indices refer to the selected subset. Comparison panels prioritize
+  missed small cracks and false Water stain detections. Blue GT, green TP,
+  red FP and orange FN. Box coordinates are in square input pixels. Matching
+  reuses the sweep's one-to-one same-class greedy IoU order. For a miss, the
+  confidence and IoU describe the highest-overlap same-class candidate above
+  0.001, potentially below threshold or already matched. For an FP the
+  reference is the highest-overlap GT of any class. Small means square root
+  of resized GT area below 32 pixels. See errors.csv, focus.csv and performance.csv.
+- **Features**. Hooks capture backbone L2/L4, available LFP, pooled unweighted
+  heads, post-softmax gates, residual base/output and Detect inputs. Energy
+  is mean squared activation. Foreground uses the union of GT boxes weighted
+  by cell occupancy. Padding centers are excluded. Heatmaps use individual
+  maxima except gates, which use 0–1. Linear CKA centers corresponding valid
+  spatial samples on a 16×16 pooled grid within each image. Compare like stages
+  across models and selected before/after pairs within a model. Residual
+  contribution is RMS(fused − base)/(RMS(base)+1e−8) over the full map.
+- **Sampling**. Scoped observers read the actual offsets and pooled features.
+  One query per image and layer targets the smallest crack, then the smallest
+  available GT, then the center. coordinates.csv records unclipped pixel
+  locations. Crops show numbered points around the white query marker, with
+  a shared zoom across heads. Head correlation is Pearson correlation between
+  spatial RMS maps. Router histograms use 20 equal bins. In performance.csv
+  head −1 is intact. Each other row zeros exactly one contiguous head after
+  routing, before output projection, keeping the other gates intact.
+- **Parameters**. Groups are YAML layers, subdivided for SFS into shared
+  operations, offsets, Router, residual projection and alpha where present.
+  Norms and histograms include biases and BN parameters. SVD flattens every
+  tensor with at least two dimensions along its first axis. Effective rank
+  is exp(entropy of normalized singular values), zero for a zero matrix.
+- **Gradients**. Native YOLO26 E2E loss uses initial 0.8/0.2 one-to-many /
+  one-to-one weights, full-batch assignment and eval-mode BN. This is a
+  diagnostic probe, independent of the checkpoint's training epoch. BCE
+  derivatives are attributed by output channel including background negatives.
+  Box and DFL derivatives follow the assigned positive GT class. Each class
+  gradient combines these contributions. Negative-only classes can have
+  nonzero gradients. loss.csv records positive counts in dataset class order.
+  Cosines exclude Detect, where the one-to-one path uses detached inputs.
+  Zero-norm pairs have no cosine. autograd.grad leaves parameter .grad untouched.
+  No optimizer, training step, BN update or checkpoint write is performed.

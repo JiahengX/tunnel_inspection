@@ -48,7 +48,7 @@ class ImageDetections:
             (same_pairs if gt_classes[g] == classes[p] else wrong_pairs).append((g, p))
         return cls(scores, classes, gt_classes, gt_sizes, iou, same_pairs, wrong_pairs)
 
-    def match(self, active: np.ndarray, *, include_wrong_class: bool = True):
+    def match(self, active: np.ndarray, *, include_wrong_class: bool = True, tp_pairs=None):
         """Match same-class detections first, then attribute eligible wrong-class pairs."""
         matched_gt = set()
         matched_predictions = set()
@@ -59,6 +59,8 @@ class ImageDetections:
                 matched_gt.add(g)
                 matched_predictions.add(p)
                 correct_gt.add(g)
+                if tp_pairs is not None:
+                    tp_pairs[g] = p
                 confusion.append((self.classes[p], self.gt_classes[g]))
         if include_wrong_class:
             for g, p in self.wrong_pairs:
