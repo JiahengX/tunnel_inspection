@@ -605,3 +605,64 @@ schema. Use `--runs`, `--data` or `--output` to override paths.
   cases per focus (small crack FN, water stain FP), prioritizing differences
   between runs. FN annotations may show the nearest overlapping same-class
   candidate below threshold. `settings.json` records hashes and cache paths.
+
+## R2 sampling scale ablation
+
+Run from the repository root. By default the script loads the existing
+branch-aware R2 best.pt, validates all images at 960 with batch 1, and
+evaluates the Cartesian product of four Snake and four Spiral scales.
+
+```bash
+python yolo_detector/scripts/eval_sampling_scale.py \
+  --snake 1 0.75 0.5 0.25 --spiral 1 0.75 0.5 0.25 \
+  --batch 1 --device cuda:0 --mask-dir data/current/data
+```
+
+For a smaller grid with additional confidence thresholds, run
+
+```bash
+python yolo_detector/scripts/eval_sampling_scale.py \
+  --snake 1 0.5 --spiral 1 0.5 --threshold 0.02 --threshold 0.35 \
+  --batch 1 --device cuda:0
+```
+
+Use positive finite scales. A temporary validation observer scales each
+head's full Key-pixel offset after learned offsets are added and before
+normalization and grid sampling. The (1,1) pair returns the original tensor.
+Query centers, directions, head assignment, learned parameters and point
+counts stay fixed. The branch-aware Router can respond to changed inputs.
+Only the current validation batch's offsets are retained.
+
+The confidence sweep includes 0.001, 0.003, 0.005 and all original sweep
+thresholds. Matching, standard AP, FPPI budgets, strict confidence comparison,
+960 size bins and the three H8_50.jpg subsets follow the resolution evaluation
+above. The default output is `outputs/yolo/eval/sampling_scale/val-*/`.
+`--output`, `--runs`, `--data` and `--mask-dir` override the respective
+locations. The shared prediction cache key includes both scales, checkpoint
+hash, validation manifest, LabelMe hashes, version and inference settings.
+
+- `summary.csv` reports the fixed 0.15 point plus low-floor AP and independent
+  FPPI budgets. See `sweep.csv`, `budgets.csv`, `size_buckets.csv`,
+  `per_image.csv`, `summary.json` and `settings.json` for details.
+- `sampling.csv` and `sampling_summary.csv` give per-GT and grouped results
+  for the nearest Query to each box center. Compare actual radii in input
+  pixels, radius relative to box size, mean post-softmax Router gates and
+  same-class polygon hit rate, especially for Crack / small.
+- `regions_per_image.csv` and `regions.csv` use every Query center inside
+  each defect class. Gates are weighted by Query count, with additional
+  background and all-valid rows. Hit rates pool sampling points equally,
+  including Snake centers. A hit lands inside any polygon of the Query's
+  class. GT-center rows use the GT class even if the center is on background.
+  Coordinates map through rectangular LetterBox back to original LabelMe
+  pixels. Overlapping target instances are ignored. Padding and out-of-image
+  samples count as misses. Missing polygon files stop evaluation. Very thin
+  objects may contain no Query centers, so compare both tables.
+- `heatmaps_*.png` and `case_*.jpg` use Snake rows and Spiral columns.
+  The case grids include H8_50 and prioritize changes in small-crack misses
+  and water-stain false positives. Set `--examples` to vary extra cases.
+- For metric M, `delta_*` is M(s,p) − M(1,1). `interaction_*` is
+  M(s,p) − M(s,1) − M(1,p) + M(1,1). Missing controls or undefined Recall
+  produce blank values. Multiply Recall differences by 100 for percentage
+  points. Check small-crack GT and TP counts and both full and excluded-image
+  subsets before interpreting a nonzero interaction. This contrast is
+  descriptive and does not establish statistical significance.

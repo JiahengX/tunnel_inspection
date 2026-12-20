@@ -37,13 +37,21 @@ class Observation:
     def __init__(self, mixed):
         self.mixed = mixed
 
+    def transform_offsets(self, module, offsets):
+        return offsets
+
+    @staticmethod
+    def sampler(model):
+        network = getattr(getattr(model, "backend", model), "model", model)
+        module, = [m for m in network.modules() if isinstance(m, DynamicMixedSFS)]
+        return module
+
     @contextmanager
     def observe(self, model):
         if not self.mixed:
             yield
             return
-        network = getattr(getattr(model, "backend", model), "model", model)
-        module, = [m for m in network.modules() if isinstance(m, DynamicMixedSFS)]
+        module = self.sampler(model)
         original = module.offsets_in_key_pixels
 
         def begin(layer, inputs):
@@ -53,7 +61,7 @@ class Observation:
             self.chunks = []
 
         def record(query, dtype):
-            offsets = original(query, dtype)
+            offsets = self.transform_offsets(module, original(query, dtype))
             # Preserve only mean and maximum radius per Query/group, in Key pixels.
             radii = offsets.detach().float().norm(dim=-1)
             stats = []
@@ -241,13 +249,17 @@ def plots(out, tables, cases, args):
         fig.savefig(out / "sampling_trends.png")
         plt.close(fig)
 
+    case_plots(out, cases, args.examples, len(args.imgsz), lambda tag: f"{tag['model']} {tag['imgsz']}")
+
+
+def case_plots(out, cases, examples, columns, title):
     selected = [p for p in cases if Path(p).name.casefold() == SPECIAL.casefold()]
     for focus in ("small_crack_fn", "water_stain_fp"):
         def priority(path):
             counts = [sum(e["focus"] == focus for e in errors) for _, errors in cases[path]]
             return max(counts) - min(counts), max(counts)
         ranked = sorted(cases, key=priority, reverse=True)
-        selected.extend([p for p in ranked if p not in selected and priority(p)[1]][:args.examples])
+        selected.extend([p for p in ranked if p not in selected and priority(p)[1]][:examples])
     for index, path in enumerate(selected):
         image = cv2.imread(path)
         scale = 768 / max(image.shape[:2])
@@ -256,8 +268,8 @@ def plots(out, tables, cases, args):
         for tag, errors in cases[path]:
             rows = [dict(e, **{k: np.asarray(e[k]) * scale for k in ("gt", "prediction") if e[k] is not None})
                     for e in errors]
-            tiles.append(panel({"image": canvas}, rows, f"{tag['model']} {tag['imgsz']}"))
-        n = len(args.imgsz)
+            tiles.append(panel({"image": canvas}, rows, title(tag)))
+        n = columns
         grid = np.vstack([np.hstack(tiles[i:i+n]) for i in range(0, len(tiles), n)])
         if not cv2.imwrite(str(out / f"case_{index}_{Path(path).stem}.jpg"), grid):
             raise OSError(path)
