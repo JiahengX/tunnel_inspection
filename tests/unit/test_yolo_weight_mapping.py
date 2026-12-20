@@ -161,6 +161,8 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
         ("p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual", 4, 946, 588),
         ("p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual", 4, 946, 588),
         ("p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual", 4, 964, 588),
+        ("r2_snake100_spiral025", 4, 964, 588),
+        ("r2_snake050_spiral025", 4, 964, 588),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(
@@ -169,6 +171,11 @@ def test_training_initialization_keeps_mapped_weights(
     from ultralytics.engine import model as engine_model
     from ultralytics.models.yolo.detect import DetectionTrainer
     from ultralytics.nn.tasks import load_checkpoint
+
+    fixed_r2 = experiment.startswith("r2_")
+    residual = fixed_r2 or experiment.endswith("_residual")
+    mixed = fixed_r2 or "_dynamic_mixed_" in experiment
+    branch_aware = fixed_r2 or "_branch_aware_" in experiment
 
     class InitializationChecked(Exception):
         pass
@@ -212,14 +219,14 @@ def test_training_initialization_keeps_mapped_weights(
         assert report["summary"]["transferred_tensors"] == expected_transfer
         assert report["summary"]["target_tensors"] == expected_target
         assert {entry["target"] for entry in report["unmapped_target"]} >= initialized_new.keys()
-        if "_sfs" in experiment:
-            p2_only = "_p2_only" in experiment
+        if fixed_r2 or "_sfs" in experiment:
+            p2_only = fixed_r2 or "_p2_only" in experiment
             expected_sfs = 30 if p2_only else 91
-            if experiment.endswith("_residual"):
+            if residual:
                 expected_sfs += 2  # projection weight and scalar alpha
-            if "_dynamic_mixed_" in experiment:
+            if mixed:
                 expected_sfs += 4  # Spiral grid, shared offsets, router weight and bias
-            if "_branch_aware_" in experiment:
+            if branch_aware:
                 expected_sfs += 18  # three bias-free Conv + BN blocks
             assert len(initialized_sfs) == expected_sfs
             neck_mismatches = {
@@ -235,15 +242,19 @@ def test_training_initialization_keeps_mapped_weights(
                         source_state[f"model.{index}.cv1.conv.weight"],
                     )
         self.run_callbacks("on_train_start")
-        if experiment.endswith("_residual"):
+        if residual:
             layer, = [module for module in self.model.model if isinstance(module, ResidualSnakeSFS)]
             assert layer.alpha.item() == 0
+            if fixed_r2:
+                assert (layer.snake_sfs.snake_scale, layer.snake_sfs.spiral_scale) == (
+                    1.0 if "snake100" in experiment else 0.5, 0.25
+                )
             for self.epoch, value in enumerate((0.125, -0.25)):
-                if "_dynamic_mixed_" in experiment:
+                if mixed:
                     self.run_callbacks("on_train_epoch_start")
                     router = layer.snake_sfs.router
                     router.train()
-                    if "_branch_aware_" in experiment:
+                    if branch_aware:
                         router(torch.zeros(1, 48, 3, 5), torch.zeros(1, 16, 3, 5))
                     else:
                         router(torch.zeros(1, router.in_channels, 3, 5))
@@ -263,14 +274,14 @@ def test_training_initialization_keeps_mapped_weights(
     run_dir = wrapper.model.trainer.save_dir
     stats = run_dir / "residual_stats.csv"
     router_csv = run_dir / "router_stats.csv"
-    if "_dynamic_mixed_" in experiment:
+    if mixed:
         with router_csv.open(newline="", encoding="utf-8") as stream:
             rows = list(csv.DictReader(stream))
         assert [row["epoch"] for row in rows] == ["1", "2"]
         assert all(float(row["snake_mean"]) == 0.5 for row in rows)
     else:
         assert not router_csv.exists()
-    if experiment.endswith("_residual"):
+    if residual:
         with stats.open(newline="", encoding="utf-8") as stream:
             assert list(csv.DictReader(stream)) == [
                 {"epoch": "1", "alpha": "0.125"}, {"epoch": "2", "alpha": "-0.25"},

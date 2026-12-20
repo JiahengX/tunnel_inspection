@@ -666,3 +666,64 @@ hash, validation manifest, LabelMe hashes, version and inference settings.
   points. Check small-crack GT and TP counts and both full and excluded-image
   subsets before interpreting a nonzero interaction. This contrast is
   descriptive and does not establish statistical significance.
+
+## Fixed-scale R2 training
+
+These two runs start from the official `checkpoints/weights/yolo26n.pt`
+using the original R2 mapping (588 of 964 state tensors with Ultralytics
+8.4.101). Both use the same four LFP laterals, 6 Snake and 2 Spiral heads,
+branch-aware Router, zero-initialized residual alpha and four-scale Detect.
+
+| Experiment | Snake scale | Spiral scale |
+|---|---:|---:|
+| Original R2 | 1.0 | 1.0 |
+| r2_snake100_spiral025 | 1.0 | 0.25 |
+| r2_snake050_spiral025 | 0.5 | 0.25 |
+
+The last two L23 arguments in the new model YAMLs are `snake_scale` and
+`spiral_scale`. Each multiplies the complete offset in Key pixels, including
+the learned displacement, before normalization and bilinear sampling. Both
+are fixed floats in training and inference. Older YAMLs and full checkpoints
+default to 1.0 for each. When using a bare state dict, rebuild with the
+matching model YAML because the scales are configuration, not tensors.
+
+Run each command from the repository root on a single CUDA device with
+the existing augmented dataset. Both use imgsz 960, batch 16, 100 epochs,
+seed 0, 12 workers, auto optimizer, AMP and deterministic mode.
+
+```bash
+python yolo_detector/scripts/train.py \
+  --config yolo_detector/configs/experiments/r2_snake100_spiral025.yaml
+
+python yolo_detector/scripts/train.py \
+  --config yolo_detector/configs/experiments/r2_snake050_spiral025.yaml
+```
+
+Each experiment has its own `outputs/yolo/runs/<experiment>/` with
+`exist_ok: false`. Check `experiment.resolved.yaml`, `model.yaml`,
+`weight_mapping.json`, `metadata.json`, `residual_stats.csv` and
+`router_stats.csv`. Repeated launches can create suffixed run directories.
+The following commands use the original unsuffixed runs.
+
+Compare all three best.pt files on val at 960 with the same confidence
+sweep, fixed 0.15 point, FPPI budgets, H8_50 subsets and per-model
+sampling radii. The fixed scales are already active in each loaded model.
+
+```bash
+python yolo_detector/scripts/eval_resolution.py \
+  --models r2 r2_snake100_spiral025 r2_snake050_spiral025 \
+  --imgsz 960 --batch 1 --device cuda:0
+```
+
+For the standard final val tables and PR curves, run
+
+```bash
+python -m yolo_detector.scripts.final_experiments val \
+  --models p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual \
+           r2_snake100_spiral025 r2_snake050_spiral025 \
+  --imgsz 960 --batch 1 --device cuda:0
+```
+
+The separate `eval_sampling_scale.py` command runs inference interventions
+on the original R2 checkpoint. Use the commands above to measure the effect
+of training each model with its fixed scales.

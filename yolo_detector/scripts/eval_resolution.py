@@ -20,11 +20,12 @@ if str(ROOT) not in sys.path:
 
 from yolo_detector.scripts import eval_conf_sweep as sweep
 from yolo_detector.scripts.diagnose_model import error_rows, panel
-from yolo_detector.scripts.final_experiments import NATIVE, R2, checkpoint
+from yolo_detector.scripts.final_experiments import FIXED_R2, NATIVE, R2, checkpoint
 from yolo_detector.yolo.recall_sweep import SIZE_NAMES, native_ap
 from yolo_detector.yolo.yolo.sfs import DynamicMixedSFS
 
-MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "r2": R2}
+DEFAULT_MODELS = ("baseline", "p2_mapped", "r2")
+MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "r2": R2, **{n: n for n in FIXED_R2}}
 SPECIAL = "H8_50.jpg"
 EDGES = (32, 96)
 FIXED = .15
@@ -230,12 +231,14 @@ def plots(out, tables, cases, args):
     fig.savefig(out / "trends.png")
     plt.close(fig)
 
-    if tables["sampling"]:
+    sampling_models = list(dict.fromkeys(r["model"] for r in tables["sampling"]))
+    for model in sampling_models:
+        model_rows = [r for r in tables["sampling"] if r["model"] == model]
         fig, axes = plt.subplots(1, 2, figsize=(12, 4), layout="constrained")
         for axis, field in zip(axes, ("mean_px", "mean_over_size")):
             for branch in ("snake", "spiral"):
                 for label in sweep.CLASS_NAMES:
-                    rows = [r for r in tables["sampling"] if r["branch"] == branch and r["label"] == label]
+                    rows = [r for r in model_rows if r["branch"] == branch and r["label"] == label]
                     if rows:
                         means = []
                         for size in args.imgsz:
@@ -246,7 +249,9 @@ def plots(out, tables, cases, args):
             axis.set(title=field, xticks=args.imgsz, xlabel="Input size")
             axis.grid(alpha=.3)
         axes[0].legend()
-        fig.savefig(out / "sampling_trends.png")
+        fig.suptitle(model)
+        suffix = "" if len(sampling_models) == 1 else f"_{model}"
+        fig.savefig(out / f"sampling_trends{suffix}.png")
         plt.close(fig)
 
     case_plots(out, cases, args.examples, len(args.imgsz), lambda tag: f"{tag['model']} {tag['imgsz']}")
@@ -277,7 +282,7 @@ def case_plots(out, cases, examples, columns, title):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--models", nargs="+", choices=MODELS, default=list(MODELS))
+    parser.add_argument("--models", nargs="+", choices=MODELS, default=list(DEFAULT_MODELS))
     parser.add_argument("--imgsz", "--resolutions", type=int, nargs="+", default=[960, 1280, 1536, 1920])
     parser.add_argument("--batch", type=int, default=1)
     parser.add_argument("--device", default="cuda:0")
@@ -321,7 +326,7 @@ def main(argv=None):
             cache.mkdir(parents=True, exist_ok=True)
             records, file, reused = sweep.load_predictions(
                 Path(info["path"]), args.data, paths, cache, dict(base, native_args=native, model=name),
-                native, out / "native" / f"{name}_{size}", observer=Observation(name == "r2"))
+                native, out / "native" / f"{name}_{size}", observer=Observation(name in ("r2", *FIXED_R2)))
             tag = dict(model=name, imgsz=size)
             settings["runs"].append(dict(**tag, path=info["path"], sha256=info["sha256"], native_args=native,
                                          cache=str(file), reused=reused))

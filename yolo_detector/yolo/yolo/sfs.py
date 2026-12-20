@@ -226,6 +226,9 @@ ROUTER_TYPES = (SpatialRouter, BranchAwareSpatialRouter)
 class DynamicMixedSFS(SnakeSFS):
     """Share embeddings and one grid_sample per chunk across both sampling groups."""
 
+    # Full-module checkpoints saved before fixed scales lack the instance attributes.
+    snake_scale = 1.0
+    spiral_scale = 1.0
     coordinate_buffers = (*SnakeSFS.coordinate_buffers, "spiral_base")
 
     @property
@@ -238,11 +241,16 @@ class DynamicMixedSFS(SnakeSFS):
 
     def __init__(self, query_channels: int, key_channels: int, n_heads: int = 8, n_points: int = 5,
                  directions=(0., 45., 90., 135.), spacing=1., max_step_offset=1., chunk_size=1024,
-                 snake_heads=4, branch_aware=False):
+                 snake_heads=4, branch_aware=False, snake_scale=1.0, spiral_scale=1.0):
         if n_heads != 8 or n_points != 5:
             raise ValueError("DynamicMixedSFS requires eight heads with five points")
         if not isinstance(snake_heads, int) or not 0 < snake_heads < n_heads:
             raise ValueError("Both sampling groups must contain at least one head")
+        for scale in (snake_scale, spiral_scale):
+            if isinstance(scale, bool) or not math.isfinite(scale) or scale <= 0:
+                raise ValueError("Sampling scales must be positive and finite")
+        self.snake_scale = float(snake_scale)
+        self.spiral_scale = float(spiral_scale)
         self._snake_heads = snake_heads
         super().__init__(query_channels, key_channels, n_heads, n_points, directions,
                          spacing, max_step_offset, chunk_size)
@@ -264,6 +272,12 @@ class DynamicMixedSFS(SnakeSFS):
     def offsets_in_key_pixels(self, query: Tensor, dtype: torch.dtype) -> Tensor:
         snake = super().offsets_in_key_pixels(query, dtype)
         spiral = self.spiral_base.to(dtype) + self.shared_offsets_residual.view_as(self.spiral_base).to(dtype)
+        # Scale the full Key-pixel vectors before normalization. Spiral is shared
+        # across Queries, so multiply it before expanding the spatial dimensions.
+        if self.snake_scale != 1.0:
+            snake = snake * self.snake_scale
+        if self.spiral_scale != 1.0:
+            spiral = spiral * self.spiral_scale
         return torch.cat((snake, spiral.expand(*snake.shape[:2], -1, -1, -1)), dim=2)
 
     def _route(self, sampled: Tensor, query_feature: Tensor) -> Tensor:
