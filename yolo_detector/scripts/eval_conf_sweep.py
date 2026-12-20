@@ -165,7 +165,7 @@ def validate_cached_split(records: list[dict], image_paths: list[Path]) -> None:
 
 def load_predictions(
     model: Path, data: Path, image_paths: list[Path], cache_dir: Path,
-    cache_settings: dict, native_args: dict, native_output: Path,
+    cache_settings: dict, native_args: dict, native_output: Path, *, observer=None,
 ) -> tuple[list[dict], Path, bool]:
     key = fingerprint({"model_sha256": sha256(model), **cache_settings})
     cache_path = cache_dir / f"{key}.json.gz"
@@ -183,7 +183,7 @@ def load_predictions(
     records = evaluator.collect_validation_detections(
         data, cache_settings["split"], CLASS_NAMES,
         project=str(native_output.parent), name=native_output.name, exist_ok=False,
-        **native_args,
+        **({"observer": observer} if observer is not None else {}), **native_args,
     )
     validate_cached_split(records, image_paths)
     write_cache(cache_path, records)

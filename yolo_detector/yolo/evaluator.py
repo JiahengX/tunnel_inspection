@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -228,7 +229,7 @@ class YOLOEvaluator:
         return self.model.val(data=str(self.data_path(data)), split=split, **predict_cfg)
 
     def collect_validation_detections(
-        self, data: str | Path, split: str, class_names: tuple[str, ...], **overrides: Any
+        self, data: str | Path, split: str, class_names: tuple[str, ...], *, observer=None, **overrides: Any
     ) -> list[dict]:
         """Capture the native validator's post-NMS boxes and ground truth on a single pass."""
         from ultralytics.models.yolo.detect import DetectionValidator
@@ -239,6 +240,8 @@ class YOLOEvaluator:
         class RecordingValidator(DetectionValidator):
             def init_metrics(self, model):
                 super().init_metrics(model)
+                if observer is not None:
+                    stack.enter_context(observer.observe(model))
                 actual = tuple(str(self.names[index]) for index in range(len(self.names)))
                 if tuple(name.casefold() for name in actual) != tuple(name.casefold() for name in class_names):
                     raise ValueError(f"Expected checkpoint classes in dataset order {class_names}, got {actual}")
@@ -260,9 +263,12 @@ class YOLOEvaluator:
                         "gt_sizes": gt_wh.prod(dim=1).sqrt().detach().cpu().tolist(),
                         "iou": pairwise_box_iou(gt_boxes, pred_boxes).detach().cpu().tolist(),
                     })
+                    if observer is not None:
+                        records[-1].update(observer.fields(index, ground_truth))
                 super().update_metrics(preds, batch)
 
-        self.evaluate(data=data, split=split, validator=RecordingValidator, **overrides)
+        with ExitStack() as stack:
+            self.evaluate(data=data, split=split, validator=RecordingValidator, **overrides)
         return records
 
     def export_badcases(

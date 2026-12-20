@@ -542,3 +542,66 @@ For different architectures check semantic correspondence before interpreting de
   in JSON. Gradient analysis needs multiple VJPs, so start with batch 1
   and a small limit. BN remains in eval mode. No optimizer step, parameter
   update or checkpoint write is performed.
+
+## Multi-resolution val evaluation
+
+Run from the repository root with existing best.pt files under
+`outputs/yolo/runs`. The default grid evaluates baseline, P2 mapped and
+the 6S2P branch-aware R2 on all validation images at four resolutions.
+
+```bash
+python yolo_detector/scripts/eval_resolution.py \
+  --models baseline p2_mapped r2 \
+  --imgsz 960 1280 1536 1920 --batch 1 --device cuda:0
+```
+
+For a single-model comparison with extra confidence points, run
+
+```bash
+python yolo_detector/scripts/eval_resolution.py \
+  --models r2 --resolutions 960 1920 --batch 1 --device cuda:0 \
+  --threshold 0.001 --threshold 0.35
+```
+
+Use the same batch size for comparisons. Native rectangular validation may
+pad batches differently. Input sizes must be multiples of 32. The script
+requires exactly one H8_50.jpg in val. All three subsets reuse the same
+predictions, without editing images, labels or split files.
+
+Each invocation creates a fresh `outputs/yolo/eval/resolution/val-*/` report.
+Prediction caches live under `prediction_cache/<imgsz>/` and are keyed by
+checkpoint hash, dataset fingerprint, native arguments, version and observer
+schema. Use `--runs`, `--data` or `--output` to override paths.
+
+- `summary.csv` and `summary.json` give the fixed operating point (score > 0.15)
+  for val, val excluding H8_50.jpg and that image alone. AP uses all native
+  candidates at the 0.001 floor. Matching and NMS IoU are 0.5. Macro F2
+  averages all three classes, weighted F2 uses GT counts. Undefined Coverage
+  and small-crack Recall have empty cells. Class metrics follow the original
+  sweep's zero-denominator convention.
+- `sweep.csv` includes all original confidence thresholds. Compare the
+  `sweep_map50` and `sweep_map50_95` columns with the threshold-truncated AP
+  in eval_conf_sweep.py. `budgets.csv` maximizes micro Recall over all
+  observed score boundaries at 1, 3, 5 and 10 total FP per image, including
+  wrong-class predictions and duplicates. Each subset has its own budgets.
+- `size_buckets.csv` fixes sqrt(box area) boundaries at 32 and 96 pixels
+  using the native 960 GT sizes. Runs omitting 960 reconstruct sizes from
+  the resized image dimensions before padding, subject to floating-point
+  rounding at exact boundaries. Include 960 for direct reference values.
+  Coverage counts a GT once if any active detection passes the given IoU
+  (0.1, 0.3 or 0.5), either same-class or class-agnostic. One prediction
+  may cover multiple GTs. Recall uses one-to-one matches.
+- `sampling.csv` records the R2 Query nearest each GT center. Actual Snake
+  and Spiral offsets include learned displacements, before boundary clipping.
+  Mean and maximum Euclidean radii include every point and head in a group,
+  including center points, without attention weighting. Input-pixel distances
+  use the actual Key stride. Compare mean radius / sqrt(area) and maximum
+  radius / short side across resolutions. `sampling_summary.csv` averages
+  per-GT statistics by subset, branch, class and fixed bucket. These describe
+  sampling geometry at box centers. See `sampling_trends.png` for class means.
+- `per_image.csv`, `trends.png` and `case_*.jpg` show fixed-threshold errors.
+  Rows in each grid follow model order, columns use ascending input sizes.
+  H8_50.jpg is always included. `--examples 2` selects up to two additional
+  cases per focus (small crack FN, water stain FP), prioritizing differences
+  between runs. FN annotations may show the nearest overlapping same-class
+  candidate below threshold. `settings.json` records hashes and cache paths.
