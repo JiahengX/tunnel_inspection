@@ -401,7 +401,7 @@ python yolo_detector/scripts/eval_conf_sweep.py \
 
 Run from the repository root with Ultralytics 8.4.101. Diagnostics read
 `outputs/yolo/runs/<experiment>/weights/best.pt`. The defaults compare
-`mixed62` and `r2` on the first eight val images, with errors and features,
+`mixed62` and `r2` on the **entire val split**, with errors and features,
 CPU FP32, square 960 LetterBox, batch 1, confidence > 0.15 and IoU ≥ 0.50.
 Supply experiment YAML stems or these shortcuts.
 
@@ -432,7 +432,35 @@ python yolo_detector/scripts/diagnose_model.py \
   --device cuda:0 --batch 1 --offset 0 --limit 2
 ```
 
-Use `--offset` and `--limit` to process contiguous subsets in manifest order.
+### Reproducible subsets and checkpoints
+
+```bash
+# Fixed-seed, category × size stratified subset
+python yolo_detector/scripts/diagnose_model.py \
+  --models mixed62 r2 --tasks features sampling --mask-dir data/current/data \
+  --stratified --seed 42 --limit 12 --queries 3 --batch 1 --visual-limit 2 --device cuda:0
+
+# Explicit trusted checkpoint paths. Use any saved epoch files in place of best/last.
+RUN=outputs/yolo/runs/p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual
+python yolo_detector/scripts/diagnose_model.py \
+  --checkpoint best "$RUN/weights/best.pt" --checkpoint last "$RUN/weights/last.pt" \
+  --tasks parameters features gradients --mask-dir data/current/data \
+  --stratified --seed 42 --limit 3 --batch 1 --visual-limit 1 --device cuda:0
+
+# Full validation comparison, no training
+python yolo_detector/scripts/diagnose_model.py \
+  --models mixed62 r2 --tasks errors features --batch 1 --device cuda:0
+```
+
+Use `--offset` and `--limit` after optional stratification. Without
+`--stratified` the order follows the manifest. The seeded greedy sampler
+prioritizes the least represented class × size tags, favoring rarer strata
+and shuffling ties. A multi-label image increments all its tags once.
+Empty images have their own stratum. Small/medium boundaries use 32 and
+96 resized pixels of square-root GT box area. All models see identical
+paths. Settings record selected tags and order. Stratification aims at
+coverage and does not preserve natural split frequencies.
+
 Zero limit selects all remaining val images. Keep gradient batches small.
 Models run sequentially, full feature maps are offloaded to CPU for one
 batch, and only compact CKA descriptors persist across models. Sampling
@@ -442,6 +470,13 @@ analysis uses CPU and requires no val images. Override `--data`, `--runs`,
 `outputs/yolo/analysis/diagnostics/val-*/` directory. Start with `report.md`,
 `settings.json` (checkpoint hashes, paths and configuration) and `results.json`.
 Tables also have individual CSV files. Missing or undefined measurements are blank.
+Repeated `--checkpoint LABEL PATH` flags use the actual file SHA256. They can
+be combined with `--models` using unique labels. The first model is the
+reference for `checkpoint_comparison.csv`, with matched layer means, counts
+and deltas for parameter norms, energy and validation gradient statistics.
+For different architectures check semantic correspondence before interpreting deltas.
+
+### Reading diagnostics
 
 - **Errors**. Indices refer to the selected subset. Comparison panels prioritize
   missed small cracks and false Water stain detections. Blue GT, green TP,
@@ -451,34 +486,59 @@ Tables also have individual CSV files. Missing or undefined measurements are bla
   0.001, potentially below threshold or already matched. For an FP the
   reference is the highest-overlap GT of any class. Small means square root
   of resized GT area below 32 pixels. See errors.csv, focus.csv and performance.csv.
-- **Features**. Hooks capture backbone L2/L4, available LFP, pooled unweighted
-  heads, post-softmax gates, residual base/output and Detect inputs. Energy
-  is mean squared activation. Foreground uses the union of GT boxes weighted
-  by cell occupancy. Padding centers are excluded. Heatmaps use individual
-  maxima except gates, which use 0–1. Linear CKA centers corresponding valid
-  spatial samples on a 16×16 pooled grid within each image. Compare like stages
-  across models and selected before/after pairs within a model. Residual
-  contribution is RMS(fused − base)/(RMS(base)+1e−8) over the full map.
-- **Sampling**. Scoped observers read the actual offsets and pooled features.
-  One query per image and layer targets the smallest crack, then the smallest
-  available GT, then the center. coordinates.csv records unclipped pixel
-  locations. Crops show numbered points around the white query marker, with
-  a shared zoom across heads. Head correlation is Pearson correlation between
-  spatial RMS maps. Router histograms use 20 equal bins. In performance.csv
-  head −1 is intact. Each other row zeros exactly one contiguous head after
-  routing, before output projection, keeping the other gates intact.
+- **Features**. Original-size LabelMe polygons are required for features and
+  sampling. The default augmented YAML uses `data/current/data`. Supply
+  `--mask-dir` for an alternative directory of same-stem JSON files. With a
+  custom dataset and no override, JSON is read beside the resolved image.
+  Nearest-neighbor resizing follows centered LetterBox. Overlapping instances
+  (even within a class) and padding are ignored. `regions.csv` records pixel
+  counts. `features.csv` reports unscaled channel mean-square energy weighted
+  by each class's fractional cell coverage, background, union and foreground
+  to background ratio. Empty regions stay blank. Heatmaps use independent
+  maxima and `*_shared.png` uses one scale per image, semantic stage and
+  resolution across checkpoints. See `scales.csv` for both maxima. Router
+  probabilities also retain the absolute 0–1 view. CKA uses pooled 16×16
+  spatial samples. Correlations and color maxima use cells with over half
+  valid area. Residual contribution uses full-map RMS(fused − base) /
+  (RMS(base) + 1e−8).
+- **Sampling**. For each class sample up to `--queries` centers (default 3)
+  per interior and inner-edge band, plus background centers. The erosion
+  radius is one query stride. Thin regions may lack interior centers and
+  unavailable groups are skipped. `sampling.csv` summarizes each image,
+  layer, query region and head. Mask hit rate counts any disease among
+  valid points. Same-region rate counts the query class (or background).
+  Distance uses unclipped offsets in input pixels. Outside rates use all
+  points, distinguishing outside the square from outside the unpadded image.
+  Only visual examples retain per-point `coordinates.csv` rows and one crop
+  per zone. Set `--visual-limit 0` to suppress example files. Head metrics
+  include Pearson on spatial RMS, linear CKA and flattened cosine on pooled
+  pre-router features. Effective rank uses singular-value entropy per head
+  and jointly over the matrix of flattened heads. In `performance.csv`,
+  −1 is intact. Single-head ablation zeros the selected channels after routing
+  before output projection. Other gates stay unchanged.
 - **Parameters**. Groups are YAML layers, subdivided for SFS into shared
   operations, offsets, Router, residual projection and alpha where present.
   Norms and histograms include biases and BN parameters. SVD flattens every
   tensor with at least two dimensions along its first axis. Effective rank
   is exp(entropy of normalized singular values), zero for a zero matrix.
-- **Gradients**. Native YOLO26 E2E loss uses initial 0.8/0.2 one-to-many /
-  one-to-one weights, full-batch assignment and eval-mode BN. This is a
-  diagnostic probe, independent of the checkpoint's training epoch. BCE
-  derivatives are attributed by output channel including background negatives.
-  Box and DFL derivatives follow the assigned positive GT class. Each class
-  gradient combines these contributions. Negative-only classes can have
-  nonzero gradients. loss.csv records positive counts in dataset class order.
-  Cosines exclude Detect, where the one-to-one path uses detached inputs.
-  Zero-norm pairs have no cosine. autograd.grad leaves parameter .grad untouched.
-  No optimizer, training step, BN update or checkpoint write is performed.
+- **Gradients**. All gradients are **recomputed validation probes**, never
+  historical training gradients. For a matching Ultralytics version and
+  reliable zero-based saved epoch and training length, replay the native
+  E2E scheduler once per prior epoch. Checkpoint train_args take precedence
+  over the run snapshot. `schedules.csv` records versions, gains and branch
+  weights. Stripped epoch (often −1 for best/last), unknown or mismatched
+  versions, timed training or invalid length use `initial_probe_only` with
+  the reason. Do not infer epochs from filenames or the last metrics row.
+  Compare schedules before attributing gradient changes to model weights.
+  `loss.csv` records positive anchor counts per class in Crack, Spalling,
+  Water stain order for one-to-many and one-to-one. Both branches use the
+  full-batch assignment. Classification VJPs split assigned-class BCE,
+  other-class foreground negatives and background negatives. Box/DFL VJPs
+  follow assigned foreground class. Combined norms use vector sums.
+  `gradients.csv` includes RMS, norm relative to parameter norm and
+  positive/regression norms divided by positive assignments summed across
+  branches. A missing denominator yields a blank. `gradient_cosine.csv`
+  excludes Detect. Detailed rows stream by batch, with combined summaries
+  in JSON. Gradient analysis needs multiple VJPs, so start with batch 1
+  and a small limit. BN remains in eval mode. No optimizer step, parameter
+  update or checkpoint write is performed.

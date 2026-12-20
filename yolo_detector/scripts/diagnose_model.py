@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
-import math
+import re
 import sys
 import tempfile
 from collections import defaultdict
@@ -31,8 +32,11 @@ from yolo_detector.yolo.diagnostic_features import (
     samplers,
     sampling_rows,
     suppress_head,
+    render_shared,
 )
-from yolo_detector.yolo.diagnostic_stats import gradient_rows, parameters
+from yolo_detector.yolo.diagnostic_stats import gradient_rows, parameters, schedule
+from yolo_detector.yolo.diagnostic_regions import masks_for, stratify
+from yolo_detector.dataset_config import SOURCE_DATA_DIR
 from yolo_detector.yolo.evaluator import _read_ground_truth
 from yolo_detector.yolo.final_metrics import operating
 from yolo_detector.yolo.model_loader import load_yolo
@@ -52,24 +56,35 @@ COLORS = dict(GT=(255, 180, 0), TP=(60, 230, 60), FP=(20, 30, 255), FN=(0, 170, 
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--models", nargs="+", default=["mixed62", "r2"], help="Aliases or experiment stems")
+    parser.add_argument("--models", nargs="+", help="Aliases or experiment stems")
+    parser.add_argument("--checkpoint", nargs=2, action="append", default=[], metavar=("LABEL", "PATH"))
+    parser.add_argument("--mask-dir", type=Path, help="Directory of original LabelMe JSON annotations")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--stratified", action="store_true")
+    parser.add_argument("--queries", type=int, default=3, help="Maximum per class and spatial zone")
     parser.add_argument("--tasks", nargs="+", choices=TASKS, default=["errors", "features"])
     parser.add_argument("--data", type=Path, default=sweep.AUGMENTED_DATA_YAML)
     parser.add_argument("--runs", type=Path, default=sweep.DEFAULT_MODELS_ROOT)
     parser.add_argument("--output", type=Path, default=Path("outputs/yolo/analysis/diagnostics"))
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--batch", type=int, default=1)
-    parser.add_argument("--limit", type=int, default=8, help="0 for all remaining validation images")
+    parser.add_argument("--limit", type=int, default=0, help="0 for all remaining validation images")
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--visual-limit", type=int, default=4)
     parser.add_argument("--imgsz", type=int, default=960)
     parser.add_argument("--conf", type=float, default=0.15)
     args = parser.parse_args(argv)
-    args.models = [ALIASES.get(n, n) for n in args.models]
+    args.models = [ALIASES.get(n, n) for n in (args.models or ([] if args.checkpoint else ["mixed62", "r2"]))]
+    for label, _ in args.checkpoint:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", label):
+            parser.error("Use alphanumeric checkpoint labels with underscores or hyphens")
+        args.models.append(label)
     if len(set(args.models)) != len(args.models):
         parser.error("Duplicate experiment")
     if (
         args.batch < 1
+        or args.seed < 0
+        or args.queries < 1
         or args.imgsz < 32
         or args.imgsz % 32
         or not 0.001 <= args.conf < 1
@@ -78,6 +93,10 @@ def parse_args(argv=None):
         parser.error("Invalid batch, size, confidence or image limits")
     for k in ("runs", "data", "output"):
         setattr(args, k, sweep.resolve_path(getattr(args, k)))
+    if args.mask_dir:
+        args.mask_dir = sweep.resolve_path(args.mask_dir)
+    elif args.data == sweep.resolve_path(sweep.AUGMENTED_DATA_YAML):
+        args.mask_dir = sweep.resolve_path(SOURCE_DATA_DIR)
     return args
 
 
@@ -97,15 +116,12 @@ def frame(path, size, index):
     if not np.isfinite(gt).all() or not np.isin(gt[:, 0], [0, 1, 2]).all():
         raise ValueError(f"Invalid labels in {label}")
     gt[:, 1:] = np.clip(gt[:, 1:] * ratio + [x, y, x, y], [x, y, x, y], [x + rw, y + rh, x + rw, y + rh])
-    mask = np.zeros((size, size), np.float32)
-    for _, left, t, r, b in gt:
-        mask[max(0, int(t)) : math.ceil(b), max(0, int(left)) : math.ceil(r)] = 1
     return dict(
         image=LetterBox((size, size), auto=False)(image=image),
         gt=gt,
         index=index,
         path=str(path),
-        foreground=mask,
+        original_shape=(h, w),
         valid=(x, y, x + rw, y + rh),
     )
 
@@ -227,7 +243,16 @@ def compare_cases(paths, tables, args, out):
 
 def diagnose(args, name, info, paths, out, tables, descriptors):
     print(name, flush=True)
-    model = load_yolo(info["path"]).model.eval()
+    wrapper = load_yolo(info["path"])
+    model = wrapper.model.eval()
+    info["checkpoint_epoch"] = (wrapper.ckpt or {}).get("epoch")
+    info["checkpoint_version"] = (wrapper.ckpt or {}).get("version")
+    if "gradients" in args.tasks:
+        policy = schedule(model, wrapper.ckpt or {}, info.get("resolved"))
+        info["gradient_policy"] = policy
+        tables["schedules"].append(dict(model=name, **policy))
+        print("Gradient probe", name, policy, flush=True)
+    del wrapper
     if tuple(model.names.values()) != sweep.CLASS_NAMES:
         raise ValueError(f"Wrong class order for {name}")
     if "parameters" in args.tasks:
@@ -239,6 +264,27 @@ def diagnose(args, name, info, paths, out, tables, descriptors):
     records = defaultdict(list)
     for start in range(0, len(paths), args.batch):
         frames = [frame(p, args.imgsz, i) for i, p in enumerate(paths[start : start + args.batch], start)]
+        if features or sampling:
+            for f in frames:
+                f.update(
+                    mask=masks_for(f, f["original_shape"], args.mask_dir),
+                    sampling=sampling,
+                    seed=args.seed,
+                    queries=args.queries,
+                )
+                if name == args.models[0]:
+                    counts = np.bincount(f["mask"].ravel(), minlength=256)
+                    tables["regions"].append(
+                        dict(
+                            index=f["index"],
+                            image=f["path"],
+                            background=int(counts[0]),
+                            crack=int(counts[1]),
+                            spalling=int(counts[2]),
+                            water_stain=int(counts[3]),
+                            excluded=int(counts[255]),
+                        )
+                    )
         x, batch = make_batch(frames, args.device)
         if features or sampling or "errors" in args.tasks:
             with capture(model, frames) if features or sampling else nullcontext() as observed:
@@ -264,7 +310,24 @@ def diagnose(args, name, info, paths, out, tables, descriptors):
                     with suppress_head(module, head):
                         records[key, head].extend(d for d, _ in predict(model, x, frames))
         if "gradients" in args.tasks:
-            gradient_rows(model, x, batch, dict(model=name, batch_start=start, images=len(frames)), tables)
+            details = defaultdict(list)
+            gradient_rows(
+                model, x, batch, dict(model=name, batch_start=start, images=len(frames)), details, policy
+            )
+            tables["loss"].extend(details.pop("loss"))
+            for key, rows in details.items():
+                if not rows:
+                    continue
+                with (out / f"{key}.csv").open("a", newline="", encoding="utf-8") as stream:
+                    writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                    if not stream.tell():
+                        writer.writeheader()
+                    writer.writerows(rows)
+                tables[key + "_summary"].extend(
+                    row
+                    for row in rows
+                    if row["component"] == "combined" and row.get("group", "total") == "total"
+                )
     for (key, head), images in records.items():
         rows, _, sizes = operating(images, args.conf)
         for row in rows:
@@ -280,6 +343,40 @@ def diagnose(args, name, info, paths, out, tables, descriptors):
                 water_stain_fp=rows[2]["fp"],
             )
         )
+
+
+def comparison(tables, names):
+    """Compare matched stages across checkpoints. Never impute an absent value."""
+    if len(names) < 2:
+        return
+    for table, stage, metrics in (
+        ("parameters", "module", ("weight_norm",)),
+        ("features", "layer", ("crack", "spalling", "water_stain", "background", "ratio")),
+        ("gradients_summary", "module", ("norm", "relative_norm", "rms")),
+    ):
+        groups = defaultdict(list)
+        for row in tables.get(table, []):
+            for metric in metrics:
+                if row[metric] is not None:
+                    groups[row[stage], metric, row["model"]].append(row[metric])
+        for (key, metric, model), values in groups.items():
+            ref = groups.get((key, metric, names[0]))
+            if model == names[0] or not ref:
+                continue
+            tables["checkpoint_comparison"].append(
+                dict(
+                    reference=names[0],
+                    model=model,
+                    table=table,
+                    stage=key,
+                    metric=metric,
+                    reference_n=len(ref),
+                    n=len(values),
+                    reference_mean=float(np.mean(ref)),
+                    mean=float(np.mean(values)),
+                    delta=float(np.mean(values) - np.mean(ref)),
+                )
+            )
 
 
 def export(out, args, tables, paths):
@@ -305,6 +402,12 @@ def export(out, args, tables, paths):
             fig.savefig(out / f"{name}_router.png")
             plt.close(fig)
         lines.extend([f"## {name}", ""])
+        for policy in tables.get("schedules", []):
+            if policy["model"] == name:
+                lines.append(
+                    f"Validation gradients only. Epoch {policy['epoch']}, {policy['status']} "
+                    f"({policy['reason'] or 'native schedule'}), o2m={policy['o2m']:.5f}, o2o={policy['o2o']:.5f}."
+                )
         if hist:
             lines.append(f"![Router distribution]({name}_router.png)")
         focus = [r for r in tables.get("focus", []) if r["model"] == name]
@@ -327,11 +430,11 @@ def export(out, args, tables, paths):
                 lines.append("No SFS in this model.")
         for table, metric in (
             ("parameters", "weight_norm"),
-            ("gradients", "rms"),
+            ("gradients_summary", "rms"),
             ("residual", "contribution"),
             ("cka", "cka"),
             ("features", "ratio"),
-            ("gradient_cosine", "cosine"),
+            ("gradient_cosine_summary", "cosine"),
         ):
             rows = [
                 r
@@ -344,7 +447,7 @@ def export(out, args, tables, paths):
                 f"- {table} {metric} median {np.median([r[metric] for r in rows]):.5g} "
                 f"({len(rows)} observations)"
             )
-            if table in ("parameters", "gradients"):
+            if table in ("parameters", "gradients_summary"):
                 modules = defaultdict(list)
                 for row in rows:
                     modules[row["module"]].append(row[metric])
@@ -361,11 +464,11 @@ def export(out, args, tables, paths):
         [
             "## Interpretation",
             "",
-            "GT boxes approximate foreground. Heatmaps show channel mean square, individually normalized. "
+            "LabelMe masks exclude overlaps and padding. Energy heatmaps use individual and shared scales. "
             "CKA uses corresponding valid cells on a pooled 16×16 grid per image. Undefined values are blank.",
             "FP IoU uses the nearest GT of any class. FN confidence and IoU refer to the best overlapping "
             "same-class candidate above the candidate floor, including rejected or duplicate matches.",
-            "Gradients use the native initial E2E loss in eval mode. Class BCE includes negatives by logit channel. "
+            "Gradients are recomputed on validation images in eval mode. No historical training gradients are inferred. Class BCE includes negatives by logit channel. "
             "Box/DFL gradients follow the assigned foreground class. Absent classes may have negative-only BCE.",
             "Head ablation zeros routed channels before output projection. Differences are descriptive for this subset.",
             "",
@@ -373,6 +476,9 @@ def export(out, args, tables, paths):
             "",
         ]
     )
+    for key in ("gradients", "gradient_cosine"):
+        if (out / f"{key}.csv").exists():
+            lines.append(f"- [{key} details]({key}.csv)")
     for key, rows in tables.items():
         if rows:
             sweep.write_csv(rows, out / f"{key}.csv", tuple(rows[0]))
@@ -389,21 +495,45 @@ def export(out, args, tables, paths):
 def main(argv=None):
     args = parse_args(argv)
     paths = []
+    strata = {}
     if set(args.tasks) != {"parameters"}:
         paths, names = sweep._dataset_split(args.data, "val")
+        if args.stratified:
+            paths, strata = stratify(paths, args.imgsz, args.seed)
         paths = paths[args.offset :][: args.limit or None]
         if not paths or names != dict(enumerate(sweep.CLASS_NAMES)):
             raise ValueError("Expected nonempty val selection with project class order")
-    info = {name: checkpoint(args, name, 0) for name in args.models}
+    explicit = {label: sweep.resolve_path(Path(path)) for label, path in args.checkpoint}
+    info = {}
+    for name in args.models:
+        if name not in explicit:
+            info[name] = checkpoint(args, name, 0)
+            continue
+        path = explicit[name]
+        snapshot = path.parent.parent / "experiment.resolved.yaml"
+        info[name] = dict(
+            path=str(path),
+            sha256=sweep.sha256(path),
+            resolved=sweep.load_yaml(snapshot) if path.parent.name == "weights" and snapshot.exists() else {},
+        )
     args.output.mkdir(exist_ok=True, parents=True)
     out = Path(tempfile.mkdtemp(prefix="val-", dir=args.output))
     settings = dict(
-        args=vars(args), models=info, split="val", paths=paths, match_iou=0.5, candidate_floor=0.001
+        args=vars(args),
+        models=info,
+        split="val",
+        paths=paths,
+        strata=[strata.get(p) for p in paths],
+        match_iou=0.5,
+        candidate_floor=0.001,
     )
     sweep.write_json(out / "settings.json", json.loads(json.dumps(settings, default=str)))
     tables, descriptors = defaultdict(list), defaultdict(dict)
     for name in args.models:
         diagnose(args, name, info[name], paths, out, tables, descriptors)
+    render_shared(out, tables)
+    comparison(tables, args.models)
+    sweep.write_json(out / "settings.json", json.loads(json.dumps(settings, default=str)))
     if "errors" in args.tasks:
         compare_cases(paths, tables, args, out)
     export(out, args, tables, paths)

@@ -6,6 +6,7 @@ from itertools import combinations
 from types import SimpleNamespace
 
 import torch
+import ultralytics
 from ultralytics.cfg import DEFAULT_CFG_DICT
 from ultralytics.utils.loss import E2ELoss
 
@@ -62,16 +63,60 @@ def parameters(model, tag, tables):
             )
 
 
+def schedule(model, ckpt, resolved=None):
+    """Recover weights used DURING the zero-based saved epoch, before its end update."""
+    saved = ckpt.get("train_args") or {}
+    resolved = resolved or {}
+    args = {**resolved.get("train", {}), **resolved.get("ultralytics_args", {}), **saved}
+    epoch = ckpt.get("epoch")
+    epochs = args.get("epochs")
+    version = ckpt.get("version")
+    reason = None
+    if version != ultralytics.__version__:
+        reason = "missing or different Ultralytics version"
+    elif not isinstance(epoch, int) or epoch < 0:
+        reason = "missing or stripped epoch"
+    elif not isinstance(epochs, int) or epoch >= epochs or args.get("time"):
+        reason = "missing or ambiguous schedule length"
+    elif not hasattr(E2ELoss, "update"):
+        reason = "unsupported native loss scheduler"
+    hyp = {k: args[k] for k in ("epochs", "cls", "box", "dfl") if args.get(k) is not None}
+    with ExitStack() as stack:
+        original = model.args
+        stack.callback(setattr, model, "args", original)
+        model.args = SimpleNamespace(
+            **{**DEFAULT_CFG_DICT, **(original if isinstance(original, dict) else vars(original)), **hyp}
+        )
+        criterion = E2ELoss(model)
+        if reason is None:
+            for _ in range(epoch):
+                criterion.update()
+        gains = {key: getattr(model.args, key) for key in ("cls", "box", "dfl")}
+    return dict(
+        epoch=epoch,
+        epochs=epochs,
+        checkpoint_version=version,
+        runtime_version=ultralytics.__version__,
+        status="native_epoch_replay" if reason is None else "initial_probe_only",
+        reason=reason,
+        o2m=criterion.o2m,
+        o2o=criterion.o2o,
+        gains=gains,
+        gradient_source="recomputed_val",
+        historical_training_gradients="unavailable",
+    )
+
+
 @torch.enable_grad()
-def class_gradients(model, images, batch):
+def class_gradients(model, images, batch, policy=None):
     """Use native loss derivatives as VJP seeds. Never reassign GT on a class subset."""
     if model.training:
         raise ValueError("Expected eval mode")
     with ExitStack() as stack:
         original = model.args
-        if isinstance(original, dict):
-            model.args = SimpleNamespace(**{**DEFAULT_CFG_DICT, **original})
-            stack.callback(setattr, model, "args", original)
+        args = original if isinstance(original, dict) else vars(original)
+        model.args = SimpleNamespace(**{**DEFAULT_CFG_DICT, **args, **(policy["gains"] if policy else {})})
+        stack.callback(setattr, model, "args", original)
         groups = {}
         for name, tensors in layers(model):
             groups[name] = [p for key, p in tensors if ".dfl" not in "." + key]
@@ -81,6 +126,8 @@ def class_gradients(model, images, batch):
                     p.requires_grad_(True)
         params = [p for group in groups.values() for p in group]
         criterion = E2ELoss(model)
+        if policy:
+            criterion.o2m, criterion.o2o = policy["o2m"], policy["o2o"]
         assignments = {}
 
         def capture(key):
@@ -97,61 +144,115 @@ def class_gradients(model, images, batch):
         loss, _ = criterion(raw, batch)
         outputs = [raw[k][field] for k in branches for field in ("scores", "boxes")]
         derivatives = torch.autograd.grad(loss.sum(), outputs, retain_graph=True, allow_unused=True)
+
+        def vectors(result):
+            it = iter(result)
+            grouped = {}
+            for name, group in groups.items():
+                if group:
+                    values = []
+                    for p in group:
+                        grad = next(it)
+                        values.append(
+                            torch.zeros_like(p, device="cpu") if grad is None else grad.detach().cpu()
+                        )
+                    grouped[name] = torch.cat([g.flatten() for g in values])
+            return grouped
+
         gradients = {}
-        for index, label in enumerate((*CLASS_NAMES, "total")):
-            seeds = []
-            for j, output in enumerate(outputs):
-                grad = derivatives[j]
-                if grad is None:
-                    grad = torch.zeros_like(output)
-                if label != "total":
+        for index, label in enumerate(CLASS_NAMES):
+            pieces = {}
+            # Decompose BCE into the assigned channel, other channels on foreground
+            # anchors, and all channels on background. Regression is positive-only.
+            for component in ("positive", "other_foreground", "background", "regression"):
+                seeds = []
+                for j, output in enumerate(outputs):
+                    grad = derivatives[j]
+                    if grad is None or (j % 2 == 1) != (component == "regression"):
+                        seeds.append(torch.zeros_like(output))
+                        continue
+                    assigned = assignments[branches[j // 2]][:, None, :]
                     if j % 2:
-                        mask = assignments[branches[j // 2]][:, None, :] == index
+                        mask = assigned == index
                     else:
-                        mask = torch.arange(len(CLASS_NAMES), device=grad.device)[None, :, None] == index
-                    grad = grad * mask
-                seeds.append(grad)
-            if label == "total":
-                result = iter(torch.autograd.grad(loss.sum(), params, allow_unused=True))
-            else:
-                result = iter(
+                        mask = {
+                            "positive": assigned == index,
+                            "other_foreground": (assigned >= 0) & (assigned != index),
+                            "background": assigned < 0,
+                        }[component]
+                        mask = mask & (
+                            torch.arange(len(CLASS_NAMES), device=grad.device)[None, :, None] == index
+                        )
+                    seeds.append(grad * mask)
+                pieces[component] = vectors(
                     torch.autograd.grad(
                         outputs, params, grad_outputs=seeds, retain_graph=True, allow_unused=True
                     )
                 )
-            gradients[label] = {}
-            for name, group in groups.items():
-                if group:
-                    vectors = []
-                    for p in group:
-                        g = next(result)
-                        vectors.append(torch.zeros_like(p, device="cpu") if g is None else g.detach().cpu())
-                    gradients[label][name] = torch.cat([g.flatten() for g in vectors])
+            pieces["classification"] = {
+                name: sum(pieces[k][name] for k in ("positive", "other_foreground", "background"))
+                for name in pieces["positive"]
+            }
+            gradients[label] = {
+                name: g + pieces["regression"][name] for name, g in pieces["classification"].items()
+            }
+            for part, group in pieces.items():
+                gradients[label + "/" + part] = group
+        gradients["total"] = vectors(torch.autograd.grad(loss.sum(), params, allow_unused=True))
         counts = {key: [int((a == i).sum()) for i in range(3)] for key, a in assignments.items()}
         return gradients, counts, loss.detach().cpu().tolist()
 
 
-def gradient_rows(model, images, batch, tag, tables):
-    gradients, counts, losses = class_gradients(model, images, batch)
-    tables["loss"].append(dict(**tag, box=losses[0], classification=losses[1], dfl=losses[2], **counts))
-    for name in gradients["total"]:
+def gradient_rows(model, images, batch, tag, tables, policy):
+    gradients, counts, losses = class_gradients(model, images, batch, policy)
+    tag = dict(**tag, source="recomputed_val", schedule=policy["status"])
+    tables["loss"].append(
+        dict(
+            **tag,
+            box=losses[0],
+            classification=losses[1],
+            dfl=losses[2],
+            o2m=policy["o2m"],
+            o2o=policy["o2o"],
+            **counts,
+        )
+    )
+    for name, tensors in layers(model):
+        if name not in gradients["total"]:
+            continue
+        weight_norm = float(sum(p.detach().square().sum() for _, p in tensors).sqrt())
         for label, group in gradients.items():
+            cls, _, part = label.partition("/")
             g = group[name]
+            norm = g.norm().item()
+            n = sum(sum(v) if cls == "total" else v[CLASS_NAMES.index(cls)] for v in counts.values())
             tables["gradients"].append(
                 dict(
                     **tag,
                     module=name,
-                    group=label,
-                    norm=g.norm().item(),
+                    group=cls,
+                    component=part or "combined",
+                    positives=n,
+                    norm=norm,
                     rms=g.square().mean().sqrt().item(),
+                    norm_per_positive=norm / n if n and part in ("positive", "regression") else None,
+                    relative_norm=norm / weight_norm if weight_norm else None,
                     zero_ratio=(g == 0).float().mean().item(),
                 )
             )
         if name.endswith("_Detect"):
             continue
-        for a, b in combinations(CLASS_NAMES, 2):
-            x, y = gradients[a][name].double(), gradients[b][name].double()
-            denom = x.norm() * y.norm()
-            tables["gradient_cosine"].append(
-                dict(**tag, module=name, first=a, second=b, cosine=float(x.dot(y) / denom) if denom else None)
-            )
+        for part in ("", "/classification", "/regression", "/positive", "/background"):
+            for a, b in combinations(CLASS_NAMES, 2):
+                x, y = gradients[a + part][name].double(), gradients[b + part][name].double()
+                denom = x.norm() * y.norm()
+                tables["gradient_cosine"].append(
+                    dict(
+                        **tag,
+                        module=name,
+                        component=part[1:] or "combined",
+                        first=a,
+                        second=b,
+                        cosine=float(x.dot(y) / denom) if denom else None,
+                    )
+                )

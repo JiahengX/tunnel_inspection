@@ -46,6 +46,32 @@ def parse_args(argv=None):
     return args
 
 
+def labelme_regions(annotation, shape, *, exclude_instances=False):
+    """Rasterize original LabelMe polygons. 255 marks ambiguous pixels."""
+    data = json.loads(annotation.read_text(encoding="utf-8"))
+    shapes = [item for item in data["shapes"] if item["label"] in CLASS_NAMES]
+    if not all(item.get("shape_type", "polygon") == "polygon" for item in shapes):
+        return None
+    if (data["imageHeight"], data["imageWidth"]) != shape:
+        raise ValueError(f"Annotation resolution mismatch: {annotation}")
+    labels = np.zeros(shape, dtype=np.uint8)
+    plane = np.zeros_like(labels)
+    for item in shapes:
+        points = np.rint(item["points"]).astype(np.int32)
+        if points.ndim != 2 or points.shape[1] != 2 or len(points) < 3:
+            raise ValueError(f"Invalid polygon: {annotation}")
+        category = CLASS_NAMES.index(item["label"]) + 1
+        plane.fill(0)
+        cv2.fillPoly(plane, [points], 1)
+        hit = plane.astype(bool)
+        conflict = hit & (labels != 0)
+        if not exclude_instances:
+            conflict &= labels != category
+        labels[hit] = category
+        labels[conflict] = 255
+    return labels
+
+
 def region_map(image_path, shape, mask_dir=None, source_dir=None):
     """IDs 1..3 are foreground, 0 background, 255 ignored/cross-class overlap."""
     height, width = shape
@@ -67,17 +93,9 @@ def region_map(image_path, shape, mask_dir=None, source_dir=None):
         annotation = directory / (image_path.stem + ".json")
         if not annotation.is_file():
             continue
-        data = json.loads(annotation.read_text(encoding="utf-8"))
-        shapes = [item for item in data["shapes"] if item["label"] in CLASS_NAMES]
-        if all(item.get("shape_type", "polygon") == "polygon" for item in shapes):
-            if (data["imageHeight"], data["imageWidth"]) != shape:
-                raise ValueError(f"Annotation resolution mismatch: {annotation}")
-            for item in shapes:
-                points = np.rint(item["points"]).astype(np.int32)
-                if points.ndim != 2 or points.shape[1] != 2 or len(points) < 3:
-                    raise ValueError(f"Invalid polygon: {annotation}")
-                cv2.fillPoly(masks[CLASS_NAMES.index(item["label"])], [points], 1)
-            return exclusive_regions(masks), "labelme_polygon"
+        regions = labelme_regions(annotation, shape)
+        if regions is not None:
+            return regions, "labelme_polygon"
 
     label = _label_path(image_path)
     sources = set()
