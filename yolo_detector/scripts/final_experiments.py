@@ -19,6 +19,8 @@ from yolo_detector.yolo.yolo.sfs import BranchAwareSpatialRouter
 FINAL = "p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual"
 R2 = "p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual"
 FIXED_R2 = ("r2_snake100_spiral025", "r2_snake050_spiral025")
+SELF_R2 = "r2_p2_self_sampling"
+R2_VARIANTS = (*FIXED_R2, SELF_R2)
 MAIN = ("baseline", "p2_mapped", "p2_mapped_lfp", FINAL)
 CONFIG = sweep.PROJECT_ROOT / "yolo_detector/configs/experiments"
 BUDGETS = [("fp_per_image", v) for v in sweep.DEFAULT_FPPI] + [("total_fp", 20)]
@@ -80,13 +82,13 @@ def checkpoint(args, name, seed):
         for layer, (inputs, _, kind, _) in zip(model.model, layers):
             if layer.f != inputs or type(layer).__name__ != kind.split(".")[-1]:
                 raise ValueError(f"Layer {layer.i} does not match {cfg['model']}")
-        if "dynamic_mixed" in name or name in FIXED_R2:
+        if "dynamic_mixed" in name or name in R2_VARIANTS:
             sampling = model.model[23].snake_sfs
-            if sampling.snake_heads != (6 if name in (FINAL, R2, *FIXED_R2) else 4):
+            if sampling.snake_heads != (6 if name in (FINAL, R2, *R2_VARIANTS) else 4):
                 raise ValueError(f"Unexpected Router head allocation in {path}")
-            if isinstance(sampling.router, BranchAwareSpatialRouter) != (name in (R2, *FIXED_R2)):
+            if isinstance(sampling.router, BranchAwareSpatialRouter) != (name in (R2, *R2_VARIANTS)):
                 raise ValueError(f"Unexpected Router type in {path}")
-            expected_scales = tuple(layers[23][3][-2:]) if name in FIXED_R2 else (1., 1.)
+            expected_scales = tuple(layers[23][3][-2:]) if name in R2_VARIANTS else (1., 1.)
             if (sampling.snake_scale, sampling.spiral_scale) != expected_scales:
                 raise ValueError(f"Sampling scales in {path} do not match {cfg['model']}")
     elif len(model.model) != 24 or model.stride.tolist() != [8, 16, 32]:
@@ -99,7 +101,7 @@ def checkpoint(args, name, seed):
     if recorded and cfg.get("weight_mapping"):
         count = recorded["summary"]["transferred_tensors"]
         expected = 586 if name == "p2_mapped_snake_sfs" else 588
-        if (name.startswith("p2_mapped") or name in FIXED_R2) and count != expected:
+        if (name.startswith("p2_mapped") or name in R2_VARIANTS) and count != expected:
             raise ValueError(f"Unexpected transfer count {count} in {mapping}")
     if not actual:
         print("No resolved training snapshot, using repository config", path)
@@ -215,7 +217,7 @@ def main(argv=None):
     args.split = "val" if args.task in ("router", "benchmark", "val") else "test"
     if args.task == "router":
         args.models = args.models or [FINAL]
-        if len(args.models) != 1 or args.models[0] not in (FINAL, R2, *FIXED_R2):
+        if len(args.models) != 1 or args.models[0] not in (FINAL, R2, *R2_VARIANTS):
             parser.error("Choose one 6S2P experiment for router ablation")
     else:
         args.models = args.models or (MAIN[1:] if args.task in ("seeds", "summary") else MAIN)

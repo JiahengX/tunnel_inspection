@@ -108,18 +108,19 @@ def test_unified_val(tmp_path, monkeypatch):
         cv2.imwrite(str(tmp_path / f"images/val/{name}.jpg"), np.full((60, 80, 3), 120, np.uint8))
         (tmp_path / f"labels/val/{name}.txt").write_text("0 .5 .5 .2 .2")
     write_data_yaml(tmp_path)
-    for name in (final.R2, *final.FIXED_R2):
+    for name in (final.R2, *final.R2_VARIANTS):
         wrapper = load_yolo(final.config(name)["model"])
         wrapper.model.names = dict(enumerate(final.sweep.CLASS_NAMES))
         path = tmp_path / name / "weights/best.pt"
         path.parent.mkdir(parents=True)
         wrapper.save(path)
-    out = eval_resolution.main(["--models", "r2", *final.FIXED_R2, "--imgsz", "96", "--device", "cpu",
+    out = eval_resolution.main(["--models", "r2", *final.R2_VARIANTS, "--imgsz", "96", "--device", "cpu",
                                 "--data", str(tmp_path / "data.yaml"), "--runs", str(tmp_path),
                                 "--output", str(tmp_path / "reports")])
     with (out / "sampling_summary.csv").open() as f:
         radii = {(r["model"], r["branch"]): float(r["mean_px"]) for r in csv.DictReader(f) if r["subset"] == "val"}
-    for name, snake in zip(final.FIXED_R2, (1., .5), strict=True):
+    for name, snake in zip(final.R2_VARIANTS, (1., .5, 1.), strict=True):
         assert radii[name, "snake"] == pytest.approx(radii["r2", "snake"] * snake)
-        assert radii[name, "spiral"] == pytest.approx(radii["r2", "spiral"] * .25)
+        spiral = 1. if name == final.SELF_R2 else .25
+        assert radii[name, "spiral"] == pytest.approx(radii["r2", "spiral"] * spiral)
         assert (out / f"sampling_trends_{name}.png").is_file()

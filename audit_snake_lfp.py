@@ -20,6 +20,7 @@ from PIL import Image
 
 EXT = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 RUNS = {
+    "r2_p2_self_sampling": (588, 34),
     "r2_snake100_spiral025": (588, 34),
     "r2_snake050_spiral025": (588, 34),
     "p2_mapped": (588, 29),

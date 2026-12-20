@@ -727,3 +727,57 @@ python -m yolo_detector.scripts.final_experiments val \
 The separate `eval_sampling_scale.py` command runs inference interventions
 on the original R2 checkpoint. Use the commands above to measure the effect
 of training each model with its fixed scales.
+
+## R2 P2 self-sampling
+
+`r2_p2_self_sampling` isolates the Key/Value source. At 960, L23 takes
+`[11, 11, 22]` in Key/Value, Query, base order. Both feature inputs are
+the same LFP P2 tensor (64 × 240 × 240) with separate learned projections.
+L22 still concatenates upsampled L20 with L11 (128 × 240 × 240). The
+zero-initialized residual alpha, four LFP layers, 6:2 branch-aware Router,
+PAN and Detect are unchanged.
+
+The original L20 Key has stride 8. L11 has stride 4. Both fixed offset
+scales are 2.0, giving 2 × 4 = 1 × 8 input pixels per unscaled Key pixel.
+This applies once to the complete vector, including learned offsets.
+Spacing and the normal step limit stay at 1. With equal offset parameters
+and Query features, normalized sampling locations agree, including on
+rectangular inputs. Interpolation uses a different feature lattice and
+the offsets can diverge after independent training. At initialization,
+Snake radii are 16, 8, 0, 8, 16 pixels and Spiral radii are 8, 16, 24,
+32, 40 pixels. Both the evaluator and diagnostic hooks use actual Key
+dimensions. The denser Key/Value maps contain four times as many positions.
+
+From the repository root, start a fresh run with official
+`checkpoints/weights/yolo26n.pt`. This retains the original R2 configuration
+(960, batch 16, 100 epochs, 12 workers, seed 0, auto optimizer, AMP,
+deterministic). Both models have 2,617,851 parameters before fusion and
+transfer 588/964 state tensors with Ultralytics 8.4.101.
+
+```bash
+python yolo_detector/scripts/train.py \
+  --config yolo_detector/configs/experiments/r2_p2_self_sampling.yaml
+```
+
+The independent run under `outputs/yolo/runs/r2_p2_self_sampling/` saves
+`experiment.resolved.yaml`, `model.yaml`, `weight_mapping.json`,
+`residual_stats.csv`, `router_stats.csv` and checkpoints. Existing run
+directories are protected by `exist_ok: false`.
+
+Compare the four trained best.pt files on the same validation split.
+Check small-crack Recall, GT counts, FPPI and sampled radii in the
+resolution report. The second command diagnoses a stratified subset
+using the original LabelMe masks.
+
+```bash
+python yolo_detector/scripts/eval_resolution.py \
+  --models r2 r2_snake100_spiral025 r2_snake050_spiral025 r2_p2_self_sampling \
+  --imgsz 960 --batch 1 --device cuda:0 \
+  --threshold 0.001 --threshold 0.003 --threshold 0.005
+
+python yolo_detector/scripts/diagnose_model.py \
+  --models r2 r2_snake100_spiral025 r2_snake050_spiral025 r2_p2_self_sampling \
+  --tasks errors features sampling --mask-dir data/current/data \
+  --imgsz 960 --batch 1 --device cuda:0 --stratified --seed 42 \
+  --limit 12 --queries 3 --visual-limit 2
+```

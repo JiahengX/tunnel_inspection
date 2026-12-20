@@ -20,12 +20,12 @@ if str(ROOT) not in sys.path:
 
 from yolo_detector.scripts import eval_conf_sweep as sweep
 from yolo_detector.scripts.diagnose_model import error_rows, panel
-from yolo_detector.scripts.final_experiments import FIXED_R2, NATIVE, R2, checkpoint
+from yolo_detector.scripts.final_experiments import R2_VARIANTS, NATIVE, R2, checkpoint
 from yolo_detector.yolo.recall_sweep import SIZE_NAMES, native_ap
 from yolo_detector.yolo.yolo.sfs import DynamicMixedSFS
 
 DEFAULT_MODELS = ("baseline", "p2_mapped", "r2")
-MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "r2": R2, **{n: n for n in FIXED_R2}}
+MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "r2": R2, **{n: n for n in R2_VARIANTS}}
 SPECIAL = "H8_50.jpg"
 EDGES = (32, 96)
 FIXED = .15
@@ -326,7 +326,7 @@ def main(argv=None):
             cache.mkdir(parents=True, exist_ok=True)
             records, file, reused = sweep.load_predictions(
                 Path(info["path"]), args.data, paths, cache, dict(base, native_args=native, model=name),
-                native, out / "native" / f"{name}_{size}", observer=Observation(name in ("r2", *FIXED_R2)))
+                native, out / "native" / f"{name}_{size}", observer=Observation(name in ("r2", *R2_VARIANTS)))
             tag = dict(model=name, imgsz=size)
             settings["runs"].append(dict(**tag, path=info["path"], sha256=info["sha256"], native_args=native,
                                          cache=str(file), reused=reused))

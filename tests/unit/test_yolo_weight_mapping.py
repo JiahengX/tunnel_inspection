@@ -163,6 +163,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
         ("p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual", 4, 964, 588),
         ("r2_snake100_spiral025", 4, 964, 588),
         ("r2_snake050_spiral025", 4, 964, 588),
+        ("r2_p2_self_sampling", 4, 964, 588),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(
@@ -246,9 +247,8 @@ def test_training_initialization_keeps_mapped_weights(
             layer, = [module for module in self.model.model if isinstance(module, ResidualSnakeSFS)]
             assert layer.alpha.item() == 0
             if fixed_r2:
-                assert (layer.snake_sfs.snake_scale, layer.snake_sfs.spiral_scale) == (
-                    1.0 if "snake100" in experiment else 0.5, 0.25
-                )
+                expected_scales = load_yaml(ROOT / config["model"])["head"][12][3][-2:]
+                assert [layer.snake_sfs.snake_scale, layer.snake_sfs.spiral_scale] == expected_scales
             for self.epoch, value in enumerate((0.125, -0.25)):
                 if mixed:
                     self.run_callbacks("on_train_epoch_start")
