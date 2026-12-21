@@ -180,12 +180,14 @@ def main():
         p.error("Invalid limit, seed or resolution")
     if len({x[0] for x in args.checkpoint}) != len(args.checkpoint):
         p.error("Duplicate checkpoint label")
+    print("Reading dataset splits...", flush=True)
     val,names = sweep._dataset_split(sweep.resolve_path(args.data),"val")
     train,train_names = sweep._dataset_split(sweep.resolve_path(args.train_data),"train")
     if names != train_names or names != dict(enumerate(sweep.CLASS_NAMES)):
         raise RuntimeError("Unexpected classes")
-    if {x.resolve() for x in train} & {x.resolve() for x in val} or {x.stem for x in train} & {x.stem for x in val}:
+    if set(train) & set(val) or {x.stem for x in train} & {x.stem for x in val}:
         raise RuntimeError("Train/val overlap")
+    print("Dataset split checks passed.", flush=True)
     train = sorted(train)
     rng = np.random.default_rng(args.seed)
     train = [train[i] for i in sorted(rng.choice(len(train),min(args.train_limit,len(train)),replace=False))]
@@ -200,6 +202,7 @@ def main():
                     paths=paths, checkpoints=[], implementation=[])
     for name,path in args.checkpoint:
         path = sweep.resolve_path(Path(path))
+        print("Loading checkpoint:", name, path, flush=True)
         wrapper = load_yolo(path)
         model = wrapper.model.float().to(args.device).eval()
         head = model.model[-1]

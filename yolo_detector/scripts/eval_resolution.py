@@ -25,7 +25,7 @@ from yolo_detector.yolo.recall_sweep import SIZE_NAMES, native_ap
 from yolo_detector.yolo.yolo.sfs import DynamicMixedSFS
 
 DEFAULT_MODELS = ("baseline", "p2_mapped", "r2")
-MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "r2": R2, **{n: n for n in R2_VARIANTS}}
+MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "p2_mapped_1536": "p2_mapped_1536", "r2": R2, **{n: n for n in R2_VARIANTS}}
 SPECIAL = "H8_50.jpg"
 EDGES = (32, 96)
 FIXED = .15
@@ -321,6 +321,7 @@ def parse_args(argv):
     parser.add_argument("--output", type=Path, default=Path("outputs/yolo/eval/resolution"))
     parser.add_argument("--examples", type=int, default=2, help="Extra comparison images per error category")
     parser.add_argument("--threshold", type=float, action="append", help="Additional sweep threshold (repeatable)")
+    parser.add_argument("--run-1536", default="p2_mapped_1536", help="Actual high-resolution run directory name")
     args = parser.parse_args(argv)
     if args.batch < 1 or args.examples < 0 or any(i < 32 or i % 32 for i in args.imgsz):
         parser.error("Expected positive batch, nonnegative examples and input sizes divisible by 32")
@@ -346,7 +347,21 @@ def main(argv=None):
     if names != dict(enumerate(sweep.CLASS_NAMES)) or len(paths) < 2 or sum(
             p.name.casefold() == SPECIAL.casefold() for p in paths) != 1:
         raise ValueError(f"Expected three-class val containing exactly one {SPECIAL} and other images")
-    models = {name: checkpoint(args, MODELS[name], 0) for name in args.models}
+    models = {name: checkpoint(args, MODELS[name], 0) for name in args.models if name != "p2_mapped_1536"}
+    if "p2_mapped_1536" in args.models:
+        from unittest.mock import patch as config_patch
+        from yolo_detector.scripts import final_experiments as final
+        original_config = final.config
+        def actual_config(name, seed=0):
+            cfg = original_config(name, seed)
+            if name == "p2_mapped_1536":
+                if Path(args.run_1536).name != args.run_1536:
+                    raise ValueError("Expected run directory name")
+                cfg["name"] = args.run_1536
+            return cfg
+        with config_patch.object(final, "config", actual_config):
+            models["p2_mapped_1536"] = checkpoint(args, "p2_mapped_1536", 0)
+    models = {name: models[name] for name in args.models}
     base = cache_settings(args.data, paths)
     args.output.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(dir=args.output, prefix="val-"))
