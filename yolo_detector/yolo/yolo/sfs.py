@@ -148,9 +148,14 @@ class SnakeSFS(nn.Module):
         return ([tuple(snake.shape[-2:][::-1])] * self.snake_heads
                 + [tuple(spiral.shape[-2:][::-1])] * (self.n_heads - self.snake_heads))
 
-    def _project_values(self, feature, heads=slice(None)):
+    def _project_values(self, feature, heads=slice(None), key_bn=None):
         batch, _, height, width = feature.shape
-        key = self.key_conv(self.key_projection(feature)).flatten(2).transpose(1, 2)
+        projected = self.key_projection(feature)
+        if key_bn is None:
+            embedded = self.key_conv(projected)
+        else:
+            embedded = self.key_conv[2](key_bn(self.key_conv[0](projected)))
+        key = embedded.flatten(2).transpose(1, 2)
         value = self.value_proj(self.key_norm(key))
         dtype = torch.float64 if value.dtype == torch.float64 else torch.float32
         value = value.reshape(batch, height, width, self.n_heads, -1)
@@ -341,3 +346,23 @@ class DualSourceSFS(DynamicMixedSFS):
 
 class ResidualDualSourceSFS(ResidualDynamicMixedSFS):
     sampling_class = DualSourceSFS
+
+
+class SeparateBNDualSourceSFS(DualSourceSFS):
+    """Share Key convolution and projections, but normalize each source independently."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from copy import deepcopy
+
+        # Keep the original Key BN for P2; only P3 gets new parameters/buffers.
+        self.p3_key_bn = deepcopy(self.key_conv[1])
+
+    def _values(self, features):
+        p2, p3 = self.kv_sources(features)
+        return (self._project_values(p2, slice(0, self.snake_heads)),
+                self._project_values(p3, slice(self.snake_heads, None), key_bn=self.p3_key_bn))
+
+
+class ResidualSeparateBNDualSourceSFS(ResidualDualSourceSFS):
+    sampling_class = SeparateBNDualSourceSFS

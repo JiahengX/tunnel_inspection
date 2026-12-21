@@ -1054,3 +1054,21 @@ RUN=$(ls -1d "$BASE"/20*/ | sort | tail -1 | xargs basename)
 tar -czf "dual_diagnostics_${RUN}.tar.gz" -C "$BASE/$RUN" \
   settings.json implementation.json bn candidate_cap joint
 ```
+
+
+## Dual-Source Separate BN
+
+Only the P3 Key BN is duplicated (128 additional trainable parameters at scale n).
+P2 retains the original Key BN; convolution, activation, LayerNorm, Value projection,
+sampling offsets, router and residual wiring are unchanged. Historical YAMLs and
+checkpoints retain shared BN. Train from the same official YOLO26n weights and
+mapping as Dual-Source, not from its trained checkpoint.
+
+```bash
+python -m pytest tests/unit/test_yolo_separate_bn.py tests/unit/test_yolo_dual_source.py -q --noconftest
+python yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/r2_dual_source_separate_bn.yaml
+python yolo_detector/scripts/eval_resolution.py --models r2 r2_p2_self_sampling r2_dual_source_sampling r2_dual_source_separate_bn --imgsz 960 --batch 1 --device cuda:0 --threshold 0.001 --threshold 0.003 --threshold 0.005
+```
+
+The shared-BN intervention script remains intended for the original shared-BN
+checkpoint, not the separate-BN model.
