@@ -1,0 +1,246 @@
+"""Frozen YOLO26 assignment and dense candidate diagnostics (no training)."""
+import argparse
+import inspect
+import json
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+import torch
+import ultralytics
+from ultralytics.cfg import DEFAULT_CFG_DICT
+from ultralytics.utils.loss import E2ELoss
+from ultralytics.utils.metrics import box_iou
+from ultralytics.utils import metrics
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from yolo_detector.scripts import eval_conf_sweep as sweep
+from yolo_detector.scripts.diagnose_model import frame, make_batch
+from yolo_detector.yolo.model_loader import load_yolo
+from yolo_detector.yolo.candidate_trace import replay
+
+BRANCHES = ("one2many", "one2one")
+
+
+def stats(values):
+    v = values.detach().float().cpu().numpy()
+    return dict(mean=float(v.mean()) if v.size else None,
+                p10=float(np.quantile(v, .1)) if v.size else None,
+                median=float(np.median(v)) if v.size else None,
+                p90=float(np.quantile(v, .9)) if v.size else None)
+
+
+def probe(criterion, raw, batch):
+    assigner = criterion.assigner
+    observed = {}
+    original = assigner.select_candidates_in_gts
+
+    def candidates(*args, **kwargs):
+        result = original(*args, **kwargs)
+        observed["candidate"] = result.detach().clone()
+        return result
+
+    def capture(module, inputs, output):
+        observed.update(inputs=inputs, output=output)
+
+    with patch.object(assigner, "select_candidates_in_gts", candidates), assigner.register_forward_hook(capture):
+        criterion(raw, batch)
+    if "output" not in observed:
+        raise RuntimeError("Native assignment was not captured")
+    return observed
+
+
+def rows_for(observed, raw, criterion, f, tag, tables):
+    scores, boxes, anchors, labels, gt_boxes, valid = observed["inputs"][:6]
+    _, _, targets, fg, ids = observed["output"]
+    fg, ids = fg[0].bool(), ids[0].long()
+    targets = targets[0]
+    logits = raw["scores"][0].transpose(0, 1).float()
+    if logits.shape != targets.shape:
+        raise RuntimeError("Unexpected classification layout")
+    bce = criterion.bce(logits, targets.float())
+    normalizer = max(float(targets.sum()), 1.)
+    sizes = [int(x.shape[-2] * x.shape[-1]) for x in raw["feats"]]
+    if sum(sizes) != len(fg):
+        raise RuntimeError("Feature level layout mismatch")
+    levels = torch.repeat_interleave(torch.arange(len(sizes), device=fg.device),
+                                    torch.tensor(sizes, device=fg.device))
+    if int(valid.sum()) != len(f["gt"]):
+        raise RuntimeError("GT order/count mismatch")
+    if len(f["gt"]) and "candidate" not in observed:
+        raise RuntimeError("Native candidate mask not captured")
+    candidate = observed.get("candidate")
+    for g, gt in enumerate(f["gt"]):
+        cls = int(gt[0])
+        if int(labels[0,g].item()) != cls:
+            raise RuntimeError("GT class order mismatch")
+        positive = fg & (ids == g)
+        inside = candidate[0,g].bool()
+        target = targets[positive, cls]
+        pred = boxes[0,positive]
+        truth = gt_boxes[0,g:g+1]
+        iou = box_iou(truth, pred).flatten()
+        ciou = metrics.bbox_iou(truth, pred, xywh=False, CIoU=True).flatten()
+        wh = (gt[3:5]-gt[1:3]) * 960 / tag["imgsz"]
+        size = float(np.sqrt(np.prod(wh)))
+        row = dict(**tag, gt_index=g, cls=sweep.CLASS_NAMES[cls], size_960=size,
+                   bucket="small" if size < 32 else "medium" if size < 96 else "large",
+                   short_960=float(min(wh)), candidates=int(inside.sum()),
+                   positives=int(positive.sum()), target_sum=float(target.sum()),
+                   positive_bce=float(bce[positive,cls].sum()) / normalizer)
+        for i in range(len(sizes)):
+            row[f"P{i+2}_candidates"] = int((inside & (levels==i)).sum())
+            row[f"P{i+2}_positives"] = int((positive & (levels==i)).sum())
+        for name, values in (("target",target),("iou",iou),("ciou",ciou),
+                             ("score",scores[0,positive,cls])):
+            row.update({name+"_"+k:v for k,v in stats(values).items()})
+        tables["gt"].append(row)
+    for cls, label in enumerate(sweep.CLASS_NAMES):
+        positive = fg & (targets[:,cls] > 0)
+        # Assigned class with a zero soft target remains foreground, not background.
+        assigned = observed["output"][0][0].long() == cls
+        positive = fg & assigned
+        for name, mask in (("assigned_class",positive),("other_foreground",fg & ~assigned),
+                           ("background",~fg)):
+            tables["classification"].append(dict(**tag, cls=label, component=name,
+                count=int(mask.sum()), bce_sum=float(bce[mask,cls].sum()),
+                bce_normalized=float(bce[mask,cls].sum())/normalizer,
+                normalizer=normalizer,
+                logit_gradient_abs_sum=float((logits.sigmoid()-targets)[mask,cls].abs().sum())/normalizer))
+
+
+def dense_rows(head, raw, f, tag, tables):
+    decoded = head._inference(raw).transpose(1,2)
+    boxes, scores = decoded[0,:,:4], decoded[0,:,4:]
+    gt = torch.as_tensor(f["gt"], device=boxes.device)
+    overlaps = box_iou(gt[:,1:], boxes)
+    stages = {"raw": None}
+    if tag["branch"] == "one2one":
+        for cap in (300,1000):
+            anchors, pairs, _ = replay(head, decoded, cap)
+            stages[f"anchor_{cap}"] = anchors
+            stages[f"pair_{cap}"] = pairs
+    for g, label in enumerate(gt[:,0].long()):
+        cls = int(label)
+        hits = overlaps[g] >= .5
+        for stage, selected in stages.items():
+            if selected is None:
+                mask = hits
+            else:
+                mask = torch.zeros_like(hits)
+                if stage.startswith("pair"):
+                    mask[selected[selected % head.nc == cls] // head.nc] = True
+                else:
+                    mask[selected] = True
+                mask &= hits
+            values = scores[mask,cls]
+            tables["dense"].append(dict(**tag, gt_index=g, cls=sweep.CLASS_NAMES[cls],
+                stage=stage, max_iou=float(overlaps[g].max()), hits=int(mask.sum()),
+                best_score=float(values.max()) if values.numel() else None,
+                **{f"hits_gt_{str(t).replace('.','_')}":int((values>t).sum())
+                   for t in (.001,.003,.005,.01,.03,.05,.1,.15)}))
+
+
+def summarize(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[tuple(row[k] for k in ("model","imgsz","split","branch","cls","bucket"))].append(row)
+    for key, group in groups.items():
+        row = dict(zip(("model","imgsz","split","branch","cls","bucket"),key))
+        row.update(gt_count=len(group), zero_positive=sum(r["positives"]==0 for r in group))
+        for field in ("candidates","positives","target_sum","target_mean","iou_mean","ciou_mean",
+                      "score_mean","P2_positives","P3_positives","P4_positives","P5_positives"):
+            values = [r[field] for r in group if r[field] is not None]
+            row[field+"_mean"] = float(np.mean(values)) if values else None
+        yield row
+
+
+@torch.no_grad()
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--checkpoint", nargs=2, action="append", required=True, metavar=("LABEL","PATH"))
+    p.add_argument("--imgsz", nargs="+", type=int, default=[960,1536])
+    p.add_argument("--device", default="cuda:0")
+    p.add_argument("--data", type=Path, default=sweep.AUGMENTED_DATA_YAML)
+    p.add_argument("--train-data", type=Path, default=Path("data/derived/yolo/original/data.yaml"))
+    p.add_argument("--train-limit", type=int, default=64)
+    p.add_argument("--val-limit", type=int, default=0)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--output", type=Path, default=Path("outputs/yolo/analysis/assigner"))
+    args = p.parse_args()
+    if ultralytics.__version__ != "8.4.101":
+        raise RuntimeError("Expected Ultralytics 8.4.101; inspect implementation before changing version")
+    if min(args.train_limit,args.val_limit,args.seed)<0 or any(s<32 or s%32 for s in args.imgsz):
+        p.error("Invalid limit, seed or resolution")
+    if len({x[0] for x in args.checkpoint}) != len(args.checkpoint):
+        p.error("Duplicate checkpoint label")
+    val,names = sweep._dataset_split(sweep.resolve_path(args.data),"val")
+    train,train_names = sweep._dataset_split(sweep.resolve_path(args.train_data),"train")
+    if names != train_names or names != dict(enumerate(sweep.CLASS_NAMES)):
+        raise RuntimeError("Unexpected classes")
+    if {x.resolve() for x in train} & {x.resolve() for x in val} or {x.stem for x in train} & {x.stem for x in val}:
+        raise RuntimeError("Train/val overlap")
+    train = sorted(train)
+    rng = np.random.default_rng(args.seed)
+    train = [train[i] for i in sorted(rng.choice(len(train),min(args.train_limit,len(train)),replace=False))]
+    paths = {"val":val[:args.val_limit or None],"train":train}
+    args.output.mkdir(parents=True,exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix="probe-",dir=args.output))
+    tables = defaultdict(list)
+    settings = dict(args=vars(args), ultralytics=ultralytics.__version__, torch=torch.__version__,
+                    geometry="square LetterBox, eval FP32, batch1, no augmentation",
+                    loss="per-branch unweighted native BCE / native target sum clamp; not historical loss",
+                    dense="per-GT coverage, not one-to-one TP; o2m raw only; o2o native cap replay",
+                    paths=paths, checkpoints=[], implementation=[])
+    for name,path in args.checkpoint:
+        path = sweep.resolve_path(Path(path))
+        wrapper = load_yolo(path)
+        model = wrapper.model.float().to(args.device).eval()
+        head = model.model[-1]
+        if not head.end2end or list(model.stride.tolist()) != [4,8,16,32]:
+            raise RuntimeError("Expected unfused four-scale end-to-end P2 model")
+        original = model.args
+        model.args = SimpleNamespace(**{**DEFAULT_CFG_DICT, **(original if isinstance(original,dict) else vars(original))})
+        criterion = E2ELoss(model)
+        settings["checkpoints"].append(dict(label=name,path=str(path),sha256=sweep.sha256(path),
+                                           train_args=(wrapper.ckpt or {}).get("train_args"),
+                                           epoch=(wrapper.ckpt or {}).get("epoch")))
+        for branch in BRANCHES:
+            loss = getattr(criterion,branch)
+            a = loss.assigner
+            settings["implementation"].append(dict(model=name,branch=branch,
+                assigner=type(a).__name__, attributes={k:getattr(a,k,None) for k in ("topk","topk2","alpha","beta","stride","eps")},
+                assigner_source=inspect.getsource(type(a)),loss_source=inspect.getsource(type(loss))))
+        for size in args.imgsz:
+            for split, items in paths.items():
+                for i,path_image in enumerate(items):
+                    f = frame(path_image,size,i)
+                    x,batch = make_batch([f],args.device)
+                    raw = model(x)[1]
+                    for branch in BRANCHES:
+                        tag = dict(model=name,imgsz=size,split=split,image=str(path_image),branch=branch)
+                        loss = getattr(criterion,branch)
+                        observed = probe(loss,raw[branch],batch)
+                        rows_for(observed,raw[branch],loss,f,tag,tables)
+                        dense_rows(head,raw[branch],f,tag,tables)
+                    if i%20==0:
+                        print(name,size,split,i+1,len(items),flush=True)
+        del model,wrapper,criterion,raw,observed,loss,head
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    tables["summary"] = list(summarize(tables["gt"]))
+    for key,rows in tables.items():
+        if rows:
+            sweep.write_csv(rows,out/f"{key}.csv",tuple(rows[0]))
+    sweep.write_json(out/"settings.json",json.loads(json.dumps(settings,default=str)))
+    print("Assigner results:",out)
+
+
+if __name__ == "__main__":
+    main()
