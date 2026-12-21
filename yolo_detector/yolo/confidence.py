@@ -25,26 +25,29 @@ def aligned(records):
         if len(indexed) != len(items):
             raise ValueError("Duplicate validation image")
         by_model.append(indexed)
-    first, second = by_model
-    if first.keys() != second.keys():
+    first, *others = by_model
+    if any(first.keys() != other.keys() for other in others):
         raise ValueError("Validation manifests differ")
     for path, a in first.items():
-        b = second[path]
-        if any(a[k] != b[k] for k in ("shape", "original", "pad")):
-            raise ValueError(f"LetterBox mismatch: {path}")
-        remaining = set(range(len(b["gt_classes"])))
-        order = []
-        for cls, box in zip(a["gt_classes"], a["gt_boxes"], strict=True):
-            idx = next((j for j in sorted(remaining) if b["gt_classes"][j] == cls and
-                        np.allclose(box, b["gt_boxes"][j], atol=1e-4, rtol=0)), None)
-            if idx is None:
-                raise ValueError(f"Unmatched GT in {path}")
-            remaining.remove(idx)
-            order.append(idx)
-        if remaining:
-            raise ValueError(f"Extra GT in {path}")
-        yield path, a, {**b, **{key: [b[key][j] for j in order]
-                               for key in ("gt_classes", "gt_sizes", "gt_boxes", "iou")}}
+        yield (path, a, *(_reorder(path, a, other[path]) for other in others))
+
+
+def _reorder(path, a, b):
+    if any(a[k] != b[k] for k in ("shape", "original", "pad")):
+        raise ValueError(f"LetterBox mismatch: {path}")
+    remaining = set(range(len(b["gt_classes"])))
+    order = []
+    for cls, box in zip(a["gt_classes"], a["gt_boxes"], strict=True):
+        idx = next((j for j in sorted(remaining) if b["gt_classes"][j] == cls and
+                    np.allclose(box, b["gt_boxes"][j], atol=1e-4, rtol=0)), None)
+        if idx is None:
+            raise ValueError(f"Unmatched GT in {path}")
+        remaining.remove(idx)
+        order.append(idx)
+    if remaining:
+        raise ValueError(f"Extra GT in {path}")
+    return {**b, **{key: [b[key][j] for j in order]
+                           for key in ("gt_classes", "gt_sizes", "gt_boxes", "iou")}}
 
 
 def match(image, active):
@@ -148,6 +151,25 @@ def complement(images, threshold, gt_index=None):
                            self_only=b, neither=neither, r2_recall=(both+a)/n, self_recall=(both+b)/n,
                            oracle_union_recall=(both+a+b)/n))
     return result, exclusive
+
+
+def three_way(images, threshold, models, gt_index=None):
+    """Disjoint GT patterns in R2, P2 Self, Dual order."""
+    counts = defaultdict(lambda: np.zeros(8, dtype=int))
+    for path, batch in images.items():
+        matches = [match(im, im.scores > threshold) for im in batch]
+        for g, cls in enumerate(batch[0].gt_classes):
+            if gt_index is not None:
+                for model, pairs in zip(models, matches, strict=True):
+                    gt_index[path, g, model][f"tp_id_{threshold:g}"] = pairs.get(g)
+            pattern = sum(bit for bit, pairs in zip((4, 2, 1), matches, strict=True) if g in pairs)
+            for key in groups(CLASS_NAMES[cls], bucket(batch[0].gt_sizes[g])):
+                counts[key][pattern] += 1
+    names = ("none", "dual_only", "self_only", "self_dual", "r2_only", "r2_dual", "r2_self", "all_three")
+    for (label, size), values in counts.items():
+        gt = int(values.sum())
+        yield dict(threshold=threshold, label=label, size=size, gt=gt, **dict(zip(names, map(int, values))),
+                   oracle_union_recall=1 - int(values[0]) / gt)
 
 
 def topk(image, k, within_class):

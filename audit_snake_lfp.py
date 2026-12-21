@@ -20,6 +20,7 @@ from PIL import Image
 
 EXT = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 RUNS = {
+    "r2_dual_source_sampling": (588, 34),
     "r2_p2_self_sampling": (588, 34),
     "r2_snake100_spiral025": (588, 34),
     "r2_snake050_spiral025": (588, 34),
@@ -148,7 +149,7 @@ def run_audit(runs):
               if x.get("source","").startswith(("model.13.", "model.16."))][:8])
         snap = read(path / "model.yaml")
         print("自定义层", [(i, x[2], x[0]) for i,x in enumerate(snap.get("backbone", [])+snap.get("head", []))
-              if x[2] in ("LFP", "SnakeSFS", "ResidualSnakeSFS", "ResidualDynamicMixedSFS")])
+              if x[2] in ("LFP", "SnakeSFS", "ResidualSnakeSFS", "ResidualDynamicMixedSFS", "ResidualDualSourceSFS")])
         router_path = path / "router_stats.csv"
         if ("_dynamic_mixed_" in tag or tag.startswith("r2_")) and not router_path.is_file():
             print("缺少 router_stats.csv")

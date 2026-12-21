@@ -164,6 +164,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
         ("r2_snake100_spiral025", 4, 964, 588),
         ("r2_snake050_spiral025", 4, 964, 588),
         ("r2_p2_self_sampling", 4, 964, 588),
+        ("r2_dual_source_sampling", 4, 964, 588),
     ],
 )
 def test_training_initialization_keeps_mapped_weights(

@@ -24,7 +24,7 @@ from yolo_detector.dataset_config import AUGMENTED_DATA_YAML, CLASS_NAMES, SOURC
 from yolo_detector.yolo.evaluator import _dataset_split, _label_path, resolve_project_path
 from yolo_detector.yolo.model_loader import load_yolo
 from yolo_detector.yolo.router_stats import RouterStats
-from yolo_detector.yolo.yolo.sfs import ROUTER_TYPES
+from yolo_detector.yolo.yolo.sfs import ROUTER_TYPES, ResidualDynamicMixedSFS
 
 EXPERIMENT = "p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual"
 REGIONS = ("Background", *CLASS_NAMES)
@@ -175,6 +175,7 @@ def analyze(args):
     source_dir = source if data.resolve() == resolve_project_path(AUGMENTED_DATA_YAML).resolve() else None
     model = load_yolo(model_path).model.to(args.device).float().eval()
     router, = [layer for layer in model.modules() if isinstance(layer, ROUTER_TYPES)]
+    residual = next((layer for layer in model.modules() if isinstance(layer, ResidualDynamicMixedSFS)), None)
     resize = LetterBox(new_shape=(args.imgsz, args.imgsz), auto=False, center=True)
     output = resolve_project_path(args.output_root) / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     output.mkdir(parents=True, exist_ok=False)
@@ -220,6 +221,8 @@ def analyze(args):
         for name, stats in zip(REGIONS, totals, strict=True):
             rows.writerow(dict(region=name, pixels=stats.count, **stats.result()))
     settings = {
+        "alpha": float(residual.alpha) if residual is not None else None,
+        "sampling_module": type(residual.snake_sfs).__name__ if residual is not None else None,
         **vars(args), "model": model_path, "data": data, "images": len(paths), "sources": sources,
         "mask_dir": masks, "source_dir": source_dir,
         "ignored_pixels": ignored, "regions": REGIONS, "overlap": "same-class union, cross-class excluded",

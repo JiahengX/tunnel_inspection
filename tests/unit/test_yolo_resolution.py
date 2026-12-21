@@ -89,7 +89,7 @@ def test_radii_at_gt_center_and_cli():
     with pytest.raises(SystemExit):
         res.parse_args(["--imgsz", "961"])
     observer = res.Observation(True)
-    observer.query, observer.key = (4, 8), (2, 4)
+    observer.query, observer.head_sizes = (4, 8), np.array([[4, 2]] * 8)
     stats = torch.zeros(1, 32, 4)
     stats[0, 10] = torch.tensor([1., 2., 3., 4.])
     observer.chunks = list(stats.split(7, dim=1))

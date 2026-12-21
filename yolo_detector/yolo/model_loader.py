@@ -28,10 +28,13 @@ def _register_snake_sfs_parser(tasks) -> None:
     if getattr(original, "_supports_snake_sfs", False):
         return
 
-    from yolo_detector.yolo.yolo.sfs import DynamicMixedSFS, ResidualDynamicMixedSFS, ResidualSnakeSFS, SnakeSFS
+    from yolo_detector.yolo.yolo.sfs import (
+        DynamicMixedSFS, ResidualDualSourceSFS, ResidualDynamicMixedSFS, ResidualSnakeSFS, SnakeSFS,
+    )
 
     # CBFuse tracks the last input's width: Query for direct fusion, Concat for residual.
-    variants = {cls.__name__: cls for cls in (SnakeSFS, ResidualSnakeSFS, DynamicMixedSFS, ResidualDynamicMixedSFS)}
+    supported = (SnakeSFS, ResidualSnakeSFS, DynamicMixedSFS, ResidualDynamicMixedSFS, ResidualDualSourceSFS)
+    variants = {cls.__name__: cls for cls in supported}
 
     def parse_model(config, ch, verbose=True):
         layers = config["backbone"] + config["head"]

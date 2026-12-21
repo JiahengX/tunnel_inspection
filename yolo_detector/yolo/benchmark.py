@@ -8,6 +8,7 @@ import torch
 
 from yolo_detector.scripts.eval_conf_sweep import _dataset_split, sha256
 from yolo_detector.yolo.model_loader import load_yolo
+from yolo_detector.yolo.yolo.sfs import ResidualSnakeSFS
 
 
 def timed(fn, device, batch, warmup, iterations):
@@ -46,7 +47,8 @@ def measure(args, name, path):
     model = wrapper.model
     # Ultralytics strips requires_grad when saving final checkpoints. Default
     # training re-enables floating parameters except the fixed DFL projection.
-    row = dict(model=name, parameters=sum(p.numel() for p in model.parameters()),
+    alphas = [float(m.alpha) for m in model.modules() if isinstance(m, ResidualSnakeSFS)]
+    row = dict(model=name, alpha=alphas[0] if len(alphas) == 1 else None, parameters=sum(p.numel() for p in model.parameters()),
                trainable_parameters=sum(p.numel() for k,p in model.named_parameters()
                                         if p.is_floating_point() and ".dfl" not in k),
                checkpoint_bytes=Path(path).stat().st_size,

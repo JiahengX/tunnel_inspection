@@ -119,8 +119,8 @@ def test_unified_val(tmp_path, monkeypatch):
                                 "--output", str(tmp_path / "reports")])
     with (out / "sampling_summary.csv").open() as f:
         radii = {(r["model"], r["branch"]): float(r["mean_px"]) for r in csv.DictReader(f) if r["subset"] == "val"}
-    for name, snake in zip(final.R2_VARIANTS, (1., .5, 1.), strict=True):
+    for name, snake in zip(final.R2_VARIANTS, (1., .5, 1., 1.), strict=True):
         assert radii[name, "snake"] == pytest.approx(radii["r2", "snake"] * snake)
-        spiral = 1. if name == final.SELF_R2 else .25
+        spiral = 1. if name in (final.SELF_R2, final.DUAL_R2) else .25
         assert radii[name, "spiral"] == pytest.approx(radii["r2", "spiral"] * spiral)
         assert (out / f"sampling_trends_{name}.png").is_file()

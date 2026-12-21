@@ -95,7 +95,8 @@ def test_distribution_and_empty_gt():
     assert cf.class_curves([im])["Crack"][0]["recall"] is None
 
 
-def test_cached_cli(tmp_path, monkeypatch):
+@pytest.mark.parametrize("dual", [False, True])
+def test_cached_cli(tmp_path, monkeypatch, dual):
     from yolo_detector.dataset_config import write_data_yaml
 
     folder = tmp_path / "images/val"
@@ -113,19 +114,30 @@ def test_cached_cli(tmp_path, monkeypatch):
         return dict(path=str(model), sha256=ac.sweep.sha256(model))
 
     monkeypatch.setattr(ac.res, "checkpoint", checkpoint)
-    for i, model in enumerate(cf.MODELS):
+    models = (*cf.MODELS, ac.DUAL_R2) if dual else cf.MODELS
+    for i, model in enumerate(models):
         path = tmp_path / (ac.res.MODELS[model] + ".pt")
         path.write_bytes(model.encode())
         key = ac.sweep.fingerprint(dict(base, model_sha256=ac.sweep.sha256(path), model=model, native_args=native))
         ac.sweep.write_cache(tmp_path / (key + ".json.gz"), [record(p, bool(i)) for p in paths])
     out = ac.main(["--data", str(data), "--cache-dir", str(tmp_path), "--device", "cpu",
-                   "--output", str(tmp_path / "reports")])
+                   "--output", str(tmp_path / "reports")] + (["--include-dual"] if dual else []))
     settings = json.loads((out / "settings.json").read_text())
     assert all(r["reused"] for r in settings["checkpoints"].values())
     result = json.loads((out / "summary.json").read_text())
-    assert len(result["thresholds"]) == 6
+    assert len(result["thresholds"]) == 3 * len(models)
+    if dual:
+        row = next(r for r in result["three_way"] if r["subset"] == "val" and r["label"] == "Crack"
+                   and r["size"] == "small" and r["threshold"] == .15)
+        assert row["all_three"] == row["r2_only"] == row["self_dual"] == row["none"] == 2
+        assert row["oracle_union_recall"] == .75
+        with (out / "three_way_gt.csv").open() as f:
+            patterns = {r["pattern"] for r in csv.DictReader(f) if r["threshold"] == "0.15"}
+        assert patterns == {"YYY", "NNN", "NYY", "YNN"}
+    else:
+        assert "three_way" not in result
     assert set(r["subset"] for r in result["joint"]) == set(ac.SUBSETS)
     with (out / "gt.csv").open() as f:
-        assert len(list(csv.DictReader(f))) == 20
+        assert len(list(csv.DictReader(f))) == 10 * len(models)
     assert (out / "summary.md").exists() and list(out.glob("exclusive_*.jpg"))
     assert len(list(out.glob("pr_fppi_*.png"))) == 3

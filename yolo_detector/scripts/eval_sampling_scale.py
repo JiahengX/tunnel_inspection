@@ -102,7 +102,7 @@ class ScaleObservation(res.Observation):
 
         def points(ids):
             selected = offsets[torch.as_tensor(ids, device=offsets.device)].cpu().numpy()
-            return centers[ids, None, None, :] + selected * [w / self.key[1], h / self.key[0]]
+            return centers[ids, None, None, :] + selected * (np.array([w, h]) / self.head_sizes[:, None, :])
 
         result["regions"] = {}
         for label, region in enumerate((*REGIONS, "valid")):

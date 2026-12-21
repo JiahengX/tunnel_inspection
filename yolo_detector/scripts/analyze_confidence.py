@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare R2 and P2 self-sampling on cached, postprocessed native val detections."""
+"""Compare R2, P2 self-sampling and optional dual-source sampling on cached, postprocessed native val detections."""
 from __future__ import annotations
 
 import argparse
@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 from yolo_detector.scripts import eval_conf_sweep as sweep
 from yolo_detector.scripts import eval_resolution as res
 from yolo_detector.scripts.diagnose_model import panel
+from yolo_detector.scripts.final_experiments import DUAL_R2
 from yolo_detector.yolo import confidence as cf
 from yolo_detector.yolo.final_metrics import operating
 
@@ -42,7 +43,7 @@ def collect(args, out):
                     selection="Class F2 thresholds fitted on full val only, reused on both slices")
     args.cache_dir.mkdir(parents=True, exist_ok=True)
     records = []
-    for name in cf.MODELS:
+    for name in args.models:
         info = res.checkpoint(args, res.MODELS[name], 0)
         data, cache, reused = sweep.load_predictions(
             Path(info["path"]), args.data, paths, args.cache_dir, dict(base, native_args=native, model=name),
@@ -67,12 +68,12 @@ def distributions(preds, tag, tables):
 def figures(out, subset, predicted, curves):
     plt = sweep.plt
     fig, axes = plt.subplots(2, 3, figsize=(15, 8), layout="constrained")
-    hist, grid = plt.subplots(2, 3, figsize=(16, 8), layout="constrained")
-    scatter, dots = plt.subplots(2, 3, figsize=(16, 8), layout="constrained")
+    hist, grid = plt.subplots(len(curves), 3, figsize=(16, 4 * len(curves)), layout="constrained")
+    scatter, dots = plt.subplots(len(curves), 3, figsize=(16, 4 * len(curves)), layout="constrained")
     bins = np.geomspace(cf.FLOOR, 1., 31)
     for j, cls in enumerate(sweep.CLASS_NAMES):
-        for i, name in enumerate(cf.MODELS):
-            label = "P2 Self" if i else "R2"
+        for i, name in enumerate(curves):
+            label = ("R2", "P2 Self", "Dual")[i]
             rows = curves[name][cls]
             if rows[0]["gt"]:
                 axes[0, j].plot([r["recall"] for r in rows], [r["precision"] for r in rows], label=label)
@@ -118,7 +119,7 @@ def cases(out, exclusive, pairs, records, limit):
         if image is None:
             raise OSError(path)
         tiles = []
-        for im, record, p in zip(pairs[path], records[path], (row["r2_pred"], row["self_pred"])):
+        for im, record, p in zip(pairs[path], records[path], (row["r2_pred"], row["self_pred"], row.get("dual_pred"))):
             gt, boxes = res.original_boxes(record, 960)
             hit = p is not None
             if not hit:
@@ -133,7 +134,7 @@ def cases(out, exclusive, pairs, records, limit):
         ratio = 800 / max(crop.shape[:2])
         canvas = cv2.resize(crop, None, fx=ratio, fy=ratio)
         rendered = []
-        for name, (im, targets, p, hit) in zip(("R2", "P2 Self"), tiles):
+        for name, (im, targets, p, hit) in zip(("R2", "P2 Self", "Dual"), tiles):
             gt_box = (targets[0] - [x, y, x, y]) * ratio
             annotations = [dict(status="GT", cls="Crack", gt=gt_box)]
             title = f"{name} {'TP' if hit else 'FN'} @ {row['threshold']:g}"
@@ -156,12 +157,13 @@ def cases(out, exclusive, pairs, records, limit):
 
 def analyze(records, out, examples):
     tables = defaultdict(list)
-    aligned = {path: (a, b) for path, a, b in cf.aligned(records)}
+    models = (*cf.MODELS, DUAL_R2) if len(records) == 3 else cf.MODELS
+    aligned = {path: data for path, *data in cf.aligned(records)}
     pairs, predictions, thresholds = {}, defaultdict(dict), {}
     for path, data in aligned.items():
         reference = {}
         pairs[path] = tuple(res.detection(r, 960, reference) for r in data)
-        for name, im, record in zip(cf.MODELS, pairs[path], data):
+        for name, im, record in zip(models, pairs[path], data, strict=True):
             gt, preds = cf.details(im, record, dict(model=name, image_id=path,
                                                    is_h8_50=Path(path).name.casefold() == res.SPECIAL.casefold()))
             tables["gt"].extend(gt)
@@ -172,13 +174,30 @@ def analyze(records, out, examples):
     for subset in SUBSETS:
         selected = {p: pair for p, pair in pairs.items() if subset == "val" or
                     (Path(p).name.casefold() == res.SPECIAL.casefold()) == (subset == "only_H8_50")}
+        original_pair = {path: batch[:2] for path, batch in selected.items()}
         for threshold in cf.THRESHOLDS:
-            rows, exclusive = cf.complement(selected, threshold, gt_index if subset == "val" else None)
+            index = gt_index if subset == "val" else None
+            rows, exclusive = cf.complement(original_pair, threshold, index)
+            if len(models) == 3:
+                tables["three_way"].extend(dict(subset=subset, **r)
+                    for r in cf.three_way(selected, threshold, models, index))
+                if index is not None:
+                    exclusive = []
+                    for path, batch in selected.items():
+                        for g, cls in enumerate(batch[0].gt_classes):
+                            ids = [index[path, g, m][f"tp_id_{threshold:g}"] for m in models]
+                            hits = [p is not None for p in ids]
+                            entry = dict(image_id=path, gt_id=g, threshold=threshold, size=cf.bucket(batch[0].gt_sizes[g]),
+                                         r2_pred=ids[0], self_pred=ids[1], dual_pred=ids[2])
+                            tables["three_way_gt"].append(dict(**entry, label=sweep.CLASS_NAMES[cls],
+                                pattern="".join("Y" if hit else "N" for hit in hits)))
+                            if cls == 0 and sum(hits) == 1:
+                                exclusive.append(dict(**entry, winner=models[hits.index(True)]))
             tables["complementarity"].extend(dict(subset=subset, **row) for row in rows)
             if subset == "val":
                 tables["exclusive_cracks"].extend(exclusive)
         curves, preds = {}, {}
-        for i, name in enumerate(cf.MODELS):
+        for i, name in enumerate(models):
             tag = dict(model=name, subset=subset)
             images = {path: pair[i] for path, pair in selected.items()}
             batch = list(images.values())
@@ -223,6 +242,8 @@ def export(out, tables, settings):
                               "max_iou", "nearest_gt_id"),
               "distributions": ("model", "subset", "threshold", "label", "size", "outcome", "n", "mean",
                                 "median", "p5", "p10", "p25", "p50", "p75", "p90", "p95", "pearson", "spearman")}
+    if "three_way" in tables:
+        fields["exclusive_cracks"] = (*EXCLUSIVE_FIELDS, "dual_pred")
     for key in fields:
         tables.setdefault(key, [])
     for table, rows in tables.items():
@@ -230,17 +251,26 @@ def export(out, tables, settings):
             sweep.write_csv(rows, out / f"{table}.csv", tuple(rows[0]) if rows else fields[table])
     sweep.write_json(out / "settings.json", settings)
     summary = {key: tables[key] for key in ("thresholds", "joint", "fppi", "topk", "complementarity", "distributions", "gt_errors")}
+    if "three_way" in tables:
+        summary["three_way"] = tables["three_way"]
     sweep.write_json(out / "summary.json", summary)
     lines = ["# R2 与 P2 Self 置信度诊断", "",
              f"val 共 {settings['split_count']} 张。原生后处理 floor=0.001，max_det={settings['max_det']}。"
              "未保留的候选不可观测。Top-K 仅衡量进入 SAM 前的候选质量。",
              "阈值只在完整 val 搜索，子集复用该阈值。各项结果均为验证集诊断。",
-             "Oracle 是两个一对一检出集合的并集召回上限，实际融合性能仍需单独测量。",
+             "Oracle 是一对一检出集合的并集召回上限，实际融合性能仍需单独测量。",
              "", "## 小裂缝互补性", "", "|切片|阈值|GT|共同|仅 R2|仅 Self|共同漏检|Oracle Recall|",
              "|---|---:|---:|---:|---:|---:|---:|---:|"]
     for r in tables["complementarity"]:
         if r["label"] == "Crack" and r["size"] == "small":
             lines.append("|{subset}|{threshold}|{gt}|{both}|{r2_only}|{self_only}|{neither}|{oracle_union_recall:.3f}|".format(**r))
+    if "three_way" in tables:
+        lines[0] = "# R2、P2 Self 与 Dual-Source 置信度诊断"
+        lines += ["", "## 三模型小裂缝互补性（完整 val）", "",
+                  "|阈值|GT|仅 Dual|三者共同|全部漏检|Oracle Recall|", "|---|---:|---:|---:|---:|---:|"]
+        for r in tables["three_way"]:
+            if r["subset"] == "val" and r["label"] == "Crack" and r["size"] == "small":
+                lines.append("|{threshold}|{gt}|{dual_only}|{all_three}|{none}|{oracle_union_recall:.3f}|".format(**r))
     lines += ["", "## 完整 val 的分类别 F2 阈值", ""]
     for r in tables["thresholds"]:
         lines.append("- {model} / {label} 采用 {applied_threshold:.8g}，GT 数为 {gt}".format(**r))
@@ -249,7 +279,7 @@ def export(out, tables, settings):
         if r["subset"] == "val" and r["group"] == "micro":
             lines.append("|{model}|{policy}|{f2:.4f}|{recall:.4f}|{fppi:.4f}|".format(**r))
     lines += ["", "## 小裂缝 GT 归因（0.15）", ""]
-    for model in cf.MODELS:
+    for model in settings["checkpoints"]:
         counts = Counter(r["status_015"] for r in tables["gt"] if r["model"] == model
                          and r["size"] == "small" and r["label"] == "Crack")
         lines.append(f"- {model} " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
@@ -272,7 +302,9 @@ def main(argv=None):
     parser.add_argument("--cache-dir", type=Path, default=Path("outputs/yolo/eval/resolution/prediction_cache/960"))
     parser.add_argument("--output", type=Path, default=Path("outputs/yolo/analysis/confidence"))
     parser.add_argument("--examples", type=int, default=8, help="Maximum unique crack cases per winning model")
+    parser.add_argument("--include-dual", action="store_true", help="Add the trained dual-source R2 to both controls")
     args = parser.parse_args(argv)
+    args.models = (*cf.MODELS, DUAL_R2) if args.include_dual else cf.MODELS
     if args.examples < 0:
         parser.error("Expected --examples >= 0")
     for key in ("runs", "data", "cache_dir", "output"):

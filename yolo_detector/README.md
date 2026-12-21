@@ -870,3 +870,142 @@ PY
   subject to max_det). Compare actual proposals per image when planning
   SAM cost. Class-agnostic coverage allows one box to cover multiple GTs.
   Same-class Recall re-matches the selected boxes one-to-one.
+
+## R2 dual-source sampling
+
+P2 Self improved crack Recall at some proposal and false-positive budgets
+while overall performance fell. This experiment tests whether combining
+P2 detail and P3 context inside L23 helps. The detection benefit is unknown.
+
+| Run | Snake KV / scale | Spiral KV / scale | Query |
+|---|---|---|---|
+| R2 | L20 P3 / 1 | L20 P3 / 1 | L11 P2 |
+| r2_p2_self_sampling | L11 P2 / 2 | L11 P2 / 2 | L11 P2 |
+| r2_dual_source_sampling | L11 P2 / 2 | L20 P3 / 1 | L11 P2 |
+
+At 960, L23 receives [L20, L11, L22]. Query is computed once from L11.
+The **same** Key embedding (including BN), LayerNorm and Value projection
+are called on P2 then P3. Training updates shared Key BN statistics on
+both calls. The first six projected heads come from P2 (240×240), the
+last two from P3 (120×120). Each uses five points. Full learned offsets
+are scaled once and divided by that source's own width and height. Each
+chunk runs two grid_sample calls with separate grids. The initial radii
+in input pixels match R2. Snake follows 0/30/60/90/120/150 degrees.
+The 48 and 16 aggregated channels enter the existing branch-aware Router.
+The 2× gates, output modulation, projection, zero-initialized alpha,
+original L22 Concat, four LFPs, PAN, Detect, assigner and loss are unchanged.
+
+With Ultralytics 8.4.101, both original and dual R2 have 2,617,851
+parameters before fusion and transfer 588/964 state tensors. CPU profiler
+counts at 960, batch 1 were 25.09, 28.63 and 29.81 partial GFLOPs for
+R2, P2 Self and Dual respectively. The profiler omits or undercounts
+grid sampling, coordinate arithmetic, wavelet operations and normalization.
+These numbers do not measure GPU latency or training memory.
+
+### Test and train
+
+From the repository root, supply the official pretrained file at
+`checkpoints/weights/yolo26n.pt` for initialization tests and training.
+The tests stop before optimization. Training uses SHA256 verification and
+the original R2 mapping, seed 0, 100 epochs, 960, batch 16, 12 workers,
+AMP, deterministic mode and auto optimizer. The independent output is
+`outputs/yolo/runs/r2_dual_source_sampling/` with `exist_ok: false`.
+
+```bash
+python -m pytest -q tests/unit/test_yolo*.py
+```
+
+```bash
+python yolo_detector/scripts/train.py \
+  --config yolo_detector/configs/experiments/r2_dual_source_sampling.yaml
+```
+
+### Compare three trained checkpoints
+
+Run the following blocks in one shell. Use a fresh comparison folder.
+
+```bash
+export COMPARE="outputs/yolo/analysis/dual-$(date +%Y%m%d-%H%M%S)"
+R2=p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual
+SELF=r2_p2_self_sampling
+DUAL=r2_dual_source_sampling
+
+python yolo_detector/scripts/eval_resolution.py \
+  --models r2 "$SELF" "$DUAL" --imgsz 960 --batch 1 --device cuda:0 \
+  --threshold 0.001 --threshold 0.003 --threshold 0.005 \
+  --output "$COMPARE/eval"
+
+python yolo_detector/scripts/analyze_confidence.py --include-dual \
+  --device cuda:0 --cache-dir "$COMPARE/eval/prediction_cache/960" \
+  --output "$COMPARE/confidence"
+
+python -m yolo_detector.scripts.final_experiments benchmark \
+  --models "$R2" "$SELF" "$DUAL" --imgsz 960 --batch 1 --device cuda:0 \
+  --precision fp32 --output "$COMPARE/benchmark"
+```
+
+The evaluation reports native low-floor AP, F2, class FPPI budgets,
+confidence sweep, GT-center radii and H8_50 subsets. In size_buckets.csv,
+TPs inherit GT bins and FPs use predicted area, both at 960. An empty
+precision cell indicates no predictions. The confidence script adds
+class-specific FPPI budgets, Top-K, error attribution and distributions.
+Without `--include-dual` it retains the original two-model analysis.
+With the flag, complementarity.csv still compares the two controls.
+three_way.csv partitions GTs into eight mutually exclusive outcomes.
+three_way_gt.csv uses Y/N in R2, Self, Dual order at each threshold.
+exclusive_cracks.csv and example images then require exactly one winner
+among all three models. Oracle union Recall is an upper bound. Use the
+measured Dual metrics to assess actual fusion.
+
+```bash
+python yolo_detector/scripts/diagnose_model.py \
+  --models r2 "$SELF" "$DUAL" --tasks features sampling \
+  --mask-dir data/current/data --queries 3 --visual-limit 2 \
+  --imgsz 960 --batch 1 --device cuda:0 --output "$COMPARE/diagnostics"
+
+for name in "$R2" "$SELF" "$DUAL"; do
+  python yolo_detector/scripts/analyze_mixed_router.py \
+    --model "outputs/yolo/runs/$name/weights/best.pt" \
+    --mask-dir data/current/data --split val --imgsz 960 --device cuda:0 \
+    --output-root "$COMPARE/router/$name"
+done
+python audit_snake_lfp.py > "$COMPARE/audit.txt"
+```
+
+Sampling diagnostics use each head's real KV width and height to convert
+Key-pixel offsets to input coordinates. Hit rates are estimates from
+seeded interior, boundary and background Queries. Router reports use
+original-resolution pixels and include checkpoint alpha in settings.json.
+Benchmark memory is peak allocated GPU memory during inference only.
+
+### Package the comparison
+
+The archive includes reports, visualizations and selected training records.
+Prediction caches, datasets and weights are excluded.
+
+```bash
+python - <<'PY'
+import os
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+root = Path(os.environ["COMPARE"])
+assert root.is_dir()
+runs = ("p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual",
+        "r2_p2_self_sampling", "r2_dual_source_sampling")
+archive = root.with_suffix(".zip")
+with ZipFile(archive, "x", ZIP_DEFLATED) as bundle:
+    for path in root.rglob("*"):
+        if set(path.parts) & {"prediction_cache", "cache", "native", "weights"}:
+            continue
+        if path.is_file() and path.suffix in {".csv", ".json", ".md", ".png", ".jpg", ".txt"}:
+            bundle.write(path, path.relative_to(root))
+    for run in runs:
+        for name in ("residual_stats.csv", "router_stats.csv", "weight_mapping.json",
+                     "experiment.resolved.yaml", "model.yaml", "metadata.json", "results.csv"):
+            path = Path("outputs/yolo/runs") / run / name
+            if path.is_file():
+                bundle.write(path, f"training/{run}/{name}")
+print(archive)
+PY
+```

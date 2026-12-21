@@ -25,7 +25,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from yolo_detector.scripts import eval_conf_sweep as sweep
-from yolo_detector.scripts.final_experiments import FINAL, R2, checkpoint
+from yolo_detector.scripts.final_experiments import DUAL_R2, FINAL, R2, checkpoint
 from yolo_detector.yolo.diagnostic_features import (
     capture,
     feature_rows,
@@ -49,6 +49,7 @@ ALIASES = dict(
     mixed44="p2_mapped_lfp_dynamic_mixed_sfs_p2_only_residual",
     mixed62=FINAL,
     r2=R2,
+    dual=DUAL_R2,
 )
 TASKS = ("errors", "features", "sampling", "parameters", "gradients")
 COLORS = dict(GT=(255, 180, 0), TP=(60, 230, 60), FP=(20, 30, 255), FN=(0, 170, 255))

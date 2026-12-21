@@ -56,8 +56,8 @@ class Observation:
         original = module.offsets_in_key_pixels
 
         def begin(layer, inputs):
-            key, query = inputs[0]
-            self.key = key.shape[-2:]
+            _, query = inputs[0]
+            self.head_sizes = np.asarray(layer.head_key_sizes(inputs[0]))
             self.query = query.shape[-2:]
             self.chunks = []
 
@@ -82,13 +82,14 @@ class Observation:
                 self.stats = torch.cat(self.chunks, 1)
                 self.chunks.clear()
             qh, qw = self.query
-            kh, kw = self.key
-            if w / kw != h / kh or self.stats.shape[1] != qh * qw:
+            strides = np.array([w, h]) / self.head_sizes[[0, -1]]
+            if np.any(strides[:, 0] != strides[:, 1]) or self.stats.shape[1] != qh * qw:
                 raise ValueError("Unexpected Key scale or incomplete Query grid")
             boxes = gt["bboxes"]
             x, y = ((boxes[:, :2] + boxes[:, 2:]) / 2).unbind(-1)
             ids = (y * qh / h).long().clamp(0, qh-1) * qw + (x * qw / w).long().clamp(0, qw-1)
-            result["radii_px"] = (self.stats[index, ids] * (w / kw)).cpu().tolist()
+            scale = self.stats.new_tensor(strides[:, 0].repeat(2))
+            result["radii_px"] = (self.stats[index, ids] * scale).cpu().tolist()
         return result
 
 
@@ -172,13 +173,36 @@ def case_rows(record, image, size):
     return list(error_rows({"gt": gt}, image, predictions, FIXED))
 
 
+def size_precision(sizes, group, predicted_sizes, conf):
+    """TPs use their matched GT bin. Unmatched predictions use predicted area."""
+    fp = defaultdict(int)
+    for image in group:
+        active = image.scores > conf
+        pairs = {}
+        image.match(active, include_wrong_class=False, tp_pairs=pairs)
+        active[list(pairs.values())] = False
+        for p in np.flatnonzero(active):
+            size = predicted_sizes[id(image)][p]
+            fp[sweep.CLASS_NAMES[image.classes[p]], size] += 1
+            fp["overall", size] += 1
+    for row in sizes:
+        wrong = fp[row["class"], row["size"]]
+        total = row["tp_count"] + wrong
+        row.update(fp_count=wrong, precision=row["tp_count"] / total if total else None)
+
+
 def analyze(records, tag, reference, tables, cases, thresholds):
     images = []
+    predicted_sizes = {}
     special = []
     for record in records:
         path = record["image"]
         image = detection(record, tag["imgsz"], reference)
         images.append(image)
+        boxes = np.asarray(record["boxes"]).reshape(-1, 4)
+        sides = np.sqrt(np.maximum(0, boxes[:, 2:] - boxes[:, :2]).prod(axis=1))
+        sides *= np.sqrt(np.prod(resized(record["original"], 960) / resized(record["original"], tag["imgsz"])))
+        predicted_sizes[id(image)] = np.asarray(SIZE_NAMES)[np.searchsorted(EDGES, sides, side="right")]
         special.append(Path(path).name.casefold() == SPECIAL.casefold())
         row, _ = metrics([image], FIXED, ap=False)
         errors = case_rows(record, image, tag["imgsz"])
@@ -197,6 +221,7 @@ def analyze(records, tag, reference, tables, cases, thresholds):
         tables["budgets"].extend({**common, **b} for b in budgets)
         for conf in thresholds:
             row, sizes = metrics(group, conf)
+            size_precision(sizes, group, predicted_sizes, conf)
             # Keep sweep's threshold-truncated AP for exact legacy comparisons.
             row["sweep_map50"] = row.pop("map50")
             row["sweep_map50_95"] = row.pop("map50_95")

@@ -48,9 +48,9 @@ def watch_sampling(stack, module, key, frames, maps, points):
     state = {}
 
     def begin(layer, args):
-        kv, query = args[0]
+        _, query = args[0]
         h, w = query.shape[-2:]
-        state.update(start=0, queries=[], scale=(kv.shape[-1], kv.shape[-2]))
+        state.update(start=0, queries=[], scale=np.asarray(layer.head_key_sizes(args[0]))[:, None, :])
         for b, frame in enumerate(frames):
             if frame["sampling"]:
                 for index, center, region, zone in queries(frame, h, w):
@@ -63,7 +63,7 @@ def watch_sampling(stack, module, key, frames, maps, points):
         if selected:
             values = result[[q[0] for q in selected], [q[1] - start for q in selected]].detach().cpu().numpy()
             for (b, index, center, region, zone), xy in zip(selected, values):
-                points.append((b, key, index, center, region, zone, xy / np.asarray(state["scale"]) + center))
+                points.append((b, key, index, center, region, zone, xy / state["scale"] + center))
         state["start"] += query.shape[1]
         return result
 

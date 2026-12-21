@@ -138,19 +138,35 @@ class SnakeSFS(nn.Module):
     def _route(self, sampled: Tensor, query_feature: Tensor) -> Tensor:
         return sampled
 
-    def forward(self, features: list[Tensor]) -> Tensor:
-        # The native YAML parser tracks the last input's channels for this layer.
-        key_feature, query_feature = features
-        batch, channels, height, width = query_feature.shape
-        key_h, key_w = key_feature.shape[-2:]
-        query = self.query_norm(self.query_conv(query_feature).flatten(2).transpose(1, 2))
-        key = self.key_conv(self.key_projection(key_feature)).flatten(2).transpose(1, 2)
+    def kv_sources(self, features):
+        """Snake and Spiral sources in head order, also used by sampling diagnostics."""
+        return features[0], features[0]
+
+    def head_key_sizes(self, features):
+        """Return (width, height) per head for pixel-space observers."""
+        snake, spiral = self.kv_sources(features)
+        return ([tuple(snake.shape[-2:][::-1])] * self.snake_heads
+                + [tuple(spiral.shape[-2:][::-1])] * (self.n_heads - self.snake_heads))
+
+    def _project_values(self, feature, heads=slice(None)):
+        batch, _, height, width = feature.shape
+        key = self.key_conv(self.key_projection(feature)).flatten(2).transpose(1, 2)
         value = self.value_proj(self.key_norm(key))
-        sample_dtype = torch.float64 if value.dtype == torch.float64 else torch.float32
+        dtype = torch.float64 if value.dtype == torch.float64 else torch.float32
+        value = value.reshape(batch, height, width, self.n_heads, -1)
+        return value[:, :, :, heads].permute(0, 3, 4, 1, 2).contiguous().to(dtype)
+
+    def _values(self, features):
+        return self._project_values(features[0])
+
+    def forward(self, features: list[Tensor]) -> Tensor:
+        query_feature = features[1]
+        batch, channels, height, width = query_feature.shape
+        query = self.query_norm(self.query_conv(query_feature).flatten(2).transpose(1, 2))
+        values = self._values(features)
+        sample_dtype = values[0].dtype if isinstance(values, tuple) else values.dtype
         weights = self.point_weights(query, sample_dtype)
         centers = query_centers(height, width, device=query.device, dtype=sample_dtype)
-        values = value.reshape(batch, key_h, key_w, self.n_heads, channels // self.n_heads)
-        values = values.permute(0, 3, 4, 1, 2).contiguous().to(sample_dtype)
 
         # During training, recompute sampled values in backward instead of retaining every chunk.
         use_checkpoint = self.training and torch.is_grad_enabled() and len(centers) > self.chunk_size
@@ -298,3 +314,30 @@ class DynamicMixedSFS(SnakeSFS):
 
 class ResidualDynamicMixedSFS(ResidualSnakeSFS):
     sampling_class = DynamicMixedSFS
+
+
+class DualSourceSFS(DynamicMixedSFS):
+    """Shared P2 Query, P2 Snake heads and P3 Spiral heads with shared KV weights."""
+
+    def kv_sources(self, features):
+        p3, p2 = features
+        return p2, p3
+
+    def _values(self, features):
+        p2, p3 = self.kv_sources(features)
+        return (self._project_values(p2, slice(0, self.snake_heads)),
+                self._project_values(p3, slice(self.snake_heads, None)))
+
+    def _sample_chunk(self, values, centers, query, weights):
+        offsets = self.offsets_in_key_pixels(query, values[0].dtype)
+        groups = (self.snake_heads, self.spiral_heads)
+        sampled = []
+        for value, delta, attention in zip(values, offsets.split(groups, 2), weights.split(groups, 2)):
+            height, width = value.shape[-2:]
+            normalized = delta / delta.new_tensor((width, height))
+            sampled.append(sample_points(value, centers, normalized, attention))
+        return torch.cat(sampled, dim=-1)
+
+
+class ResidualDualSourceSFS(ResidualDynamicMixedSFS):
+    sampling_class = DualSourceSFS
