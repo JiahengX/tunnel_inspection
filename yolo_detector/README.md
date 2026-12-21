@@ -1009,3 +1009,48 @@ with ZipFile(archive, "x", ZIP_DEFLATED) as bundle:
 print(archive)
 PY
 ```
+
+## Dual-Source BN and candidate diagnostics
+
+从仓库根目录执行。默认使用三个已有实验的 `weights/best.pt`、原始三分类数据的完整 train 校准和增强数据的完整 val 评估。只做推理，模型处于 eval，固定 imgsz=960、batch=1、FP32、IoU=0.5、conf > 0.001。脚本检查实验结构及已有映射记录。每次在 `outputs/yolo/analysis/dual_source_diagnostics/<timestamp>-<随机后缀>/` 建新目录。
+
+完整运行三个阶段，一条命令即可。默认包含原始 R2、P2 Self 和 Dual，Dual 同时运行四组 BN、2×2 联合验证及 A/C 无截断对照。
+
+```bash
+python yolo_detector/scripts/diagnose_candidate_cap.py --device cuda:0 \
+  --runs outputs/yolo/runs --data data/derived/yolo/augmented/data.yaml \
+  --calibration-data data/derived/yolo/original/data.yaml --seed 0
+```
+
+快速检查只需 Dual 权重。限制验证集时优先保留 H8_50，再按路径取图，结果只代表子集。CPU 使用 `--device cpu`。
+
+```bash
+python yolo_detector/scripts/diagnose_candidate_cap.py --device cuda:0 \
+  --models r2_dual_source_sampling --calibration-limit 8 --val-limit 3 --seed 0
+```
+
+单独运行阶段一，四组均采用原生 300 上限。阶段二也可用 `--models r2 r2_p2_self_sampling` 只审计两个历史模型，此时无需校准。
+
+```bash
+python yolo_detector/scripts/diagnose_dual_bn.py --device cuda:0 --seed 0
+python -m pytest -q tests/unit/test_yolo_dual_diagnostics.py
+```
+
+### 统计口径
+
+- `bn/calibration.json` 记录样本顺序、指纹、seed、数量、momentum 和统计值。先检查 train 与两份数据配置的 val/test 路径及文件名无交集，再对排序后的训练列表按 seed 洗牌。校准使用确定性 960 方形 LetterBox，无在线增强。验证沿用原生矩形预处理。BN 估计含 padding，`channels.csv` 和 `features.csv` 同时给出全图和按特征格中心排除 padding 的统计。有效区域边缘仍可能受感受野影响。
+- A 保留 checkpoint，B 从原统计量开始按每张图 P2 → P3 的顺序执行原 momentum 的 EMA，使用单次无偏方差。C 分尺度以 FP64 合并元素数、均值和离均差平方和，运行方差为 M2/(N−1)。D 只对目标 BN 使用当前调用的批统计，供诊断参考。均共享原 gamma/beta。逐通道描述方差为 M2/N。标准化差为均值差除以两方差均值加 eps 的平方根，方差比的分子分母均加 eps。比较 BN、LN、Value 的差异与 Router 熵、实际残差 RMS 比，不能从 LN 的存在推断尺度差异已消失。
+- `implementation.json` 记录本机版本对应的 Detect、Validator、Predictor 和 NMS 相关实现，版本和参数见 `settings.json`。Ultralytics 8.4.101 的 fused Detect 去除 one-to-many，使用 one-to-one 的位置回归经 DFL、anchor 解码与 stride 缩放得到 xyxy，类别 logits 经 sigmoid。实际分支和各层形状见 `branches.csv`。Validator 设置 head.max_det，Predictor 在该版本设置为 max(300, max_det)，本实验走 Validator。
+- 每张图在同一份 one-to-one 解码输出上重放 300/500/1000/2000/5000。按最大类别分数取 K 个位置，再对 K×3 的位置和类别组合取 K，K 为上限与位置数的较小值。两级索引均与安装版本核对。外部 Validator 同步上限，严格过滤分数后取前 K，端到端路径无额外 NMS。300 逐图比对原生结果。raw 绕过两级排序截断及外部限额，保留所有过 floor 的位置和类别组合，逐图处理密集张量。raw 用于诊断，不能视作部署性能。
+- `images.csv` 记录各阶段数量、形状、丢弃量、最低分、各类占比及裂缝背景数。`summary.csv` 的触顶比例按最终过 floor 后数量计算。`gt.csv` 的排名是完整解码池中严格高于最佳同类候选的数量加一，平分时实际去留以原生索引为准。每个位置有三个分数，所以 raw 最大同类 IoU 与最大 IoU 相同，另列只取每个位置最高分类的 `max_argmax_same_iou`。前置背景数量和各类别竞争计数包括 floor 以下分数。背景仅指与所有 GT 最大 IoU < 0.1。
+- 逐 GT 先判一对一 TP，再判无 IoU ≥ 0.5 定位、同类不过阈值但异类过阈值、所有类别低分、位置截断、组合截断、匹配冲突。按所有正确候选判断阶段，同时记录最佳框的各级去留。外部上限与内部同步，因此不会再次丢弃过阈值框。Coverage 允许一个框覆盖多个 GT。小裂缝按 960 下 GT 面积平方根 < 32 选取，核查完整 val 和仅 H8_50 的实际 GT 数，不硬编码 52 和 34。案例图绿色为 GT，橙色为最佳同类定位候选。
+- `sweep.csv`、`sizes.csv`、`coverage.csv`、`fppi.csv`、`topk.csv` 和 `crack_confidence.csv` 分别给出各子集统计。Top-K 的每类预算最多为全局的三倍，比较时使用实际 proposals_per_image。mAP 使用过 floor 的全部保留框。`joint/effects.csv` 给出两种 BN 下从 300 到 1000 的增量及其差值，raw 另列。预测缓存按权重、数据、版本、校准、干预、内外上限和推理参数隔离，仅保存逐图稀疏结果和统计。
+
+只打包最新一次完整运行的诊断表、配置和案例图，排除缓存、原生运行目录、权重及数据集。若最后一次为快速检查，请把 RUN 改为完整运行目录名。
+
+```bash
+BASE=outputs/yolo/analysis/dual_source_diagnostics
+RUN=$(ls -1d "$BASE"/20*/ | sort | tail -1 | xargs basename)
+tar -czf "dual_diagnostics_${RUN}.tar.gz" -C "$BASE/$RUN" \
+  settings.json implementation.json bn candidate_cap joint
+```

@@ -185,9 +185,9 @@ def topk(image, k, within_class):
     return int(keep.sum()), covered, match(image, keep)
 
 
-def proposals(images, tag, tables):
+def proposals(images, tag, tables, ks=KS):
     for scope in ("global", "per_class"):
-        for k in KS:
+        for k in ks:
             counts = defaultdict(lambda: np.zeros(3, dtype=int))
             total = 0
             for path, image in images.items():
