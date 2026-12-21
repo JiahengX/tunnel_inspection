@@ -781,3 +781,92 @@ python yolo_detector/scripts/diagnose_model.py \
   --imgsz 960 --batch 1 --device cuda:0 --stratified --seed 42 \
   --limit 12 --queries 3 --visual-limit 2
 ```
+
+## Confidence and detection complementarity
+
+Run from the repository root after training the original branch-aware R2
+and `r2_p2_self_sampling`. The script reads both best.pt files, checks
+the model configurations and evaluates the full augmented val split.
+
+```bash
+python yolo_detector/scripts/analyze_confidence.py \
+  --runs outputs/yolo/runs \
+  --data data/derived/yolo/augmented/data.yaml \
+  --cache-dir outputs/yolo/eval/resolution/prediction_cache/960 \
+  --device cuda:0 --examples 8
+```
+
+Each report goes under `outputs/yolo/analysis/confidence/<timestamp>/`.
+Package only the latest completed report, including annotated case images.
+This command excludes native runs, prediction caches, checkpoints and datasets.
+
+```bash
+python - <<'PY'
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+
+root = Path("outputs/yolo/analysis/confidence")
+report = max(path.parent for path in root.glob("*/summary.md"))
+archive = root / f"{report.name}.zip"
+with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
+    for path in sorted(report.iterdir()):
+        if path.is_file() and path.suffix in {".csv", ".json", ".md", ".png", ".jpg"}:
+            bundle.write(path, f"{report.name}/{path.name}")
+print(archive)
+PY
+```
+
+### Evaluation rules
+
+- The cache is shared with `eval_resolution.py` at 960, batch 1, native
+  confidence floor 0.001 and postprocessing IoU 0.5. A miss triggers one
+  native val pass per missing checkpoint. `settings.json` records the
+  checkpoint hashes, dataset fingerprint, cache hits, effective max_det
+  (300 with Ultralytics 8.4.101 defaults) and images reaching the limit.
+  All analyses use retained detections only. The floor, native selection
+  and max_det may remove candidates. A missed GT cannot establish whether
+  an internal proposal existed. No SAM segmentation performance is inferred.
+- The matcher uses score > threshold, IoU ≥ 0.5, same-class one-to-one
+  assignment in descending IoU order and the sweep tie rules. Each subset
+  reuses native predictions. The report covers val, val excluding H8_50.jpg
+  and H8_50.jpg alone. Single-image metrics can be unstable.
+- `gt.csv` uses resolved image path plus zero-based reference GT index.
+  Class and LetterBox box coordinates must agree after alignment. Per-GT
+  best same-class confidence requires IoU ≥ 0.5 and is independent of
+  assignment. Maximum IoU may come from any class. The matched prediction
+  ID at each threshold is recorded separately. Box coordinates are in
+  validation input pixels. Side length for size bins is sqrt(area) with
+  cut points 32 and 96, using GT boxes for TPs and predicted boxes for FPs.
+- `gt_errors.csv` attributes each GT at 0.15 in priority order. A TP wins,
+  followed by an active same-class match taken by another GT, a same-class
+  candidate only at lower confidence, then a wrong-class candidate at IoU
+  ≥ 0.5. Remaining GTs with max IoU in [0.1, 0.5) are localization failures.
+  Others lack an observed overlap ≥ 0.1. These are descriptive labels.
+- `predictions.csv` has one row per active prediction per operating point
+  (0.001 and 0.15). After TPs, an unmatched same-class overlap ≥ 0.5
+  counts as a duplicate, then a wrong-class overlap ≥ 0.5 as a class error,
+  then max IoU ≥ 0.1 as localization, otherwise background. All count as FP.
+  `distributions.csv` contains means, percentiles and Pearson/Spearman
+  correlations between confidence and maximum IoU with any GT (0 if none).
+  Tied ranks are averaged. Constant inputs have blank correlations.
+- `complementarity.csv` partitions GTs by class and size at 0.001, 0.003,
+  0.005, 0.01, 0.03, 0.05, 0.10 and 0.15. Union Recall is a GT-aware
+  Oracle upper bound for selecting those matches, not measured fusion
+  performance. `exclusive_cracks.csv` lists all one-sided hits. Images show
+  GT, the match and the highest-IoU overlapping retained candidate on the
+  missed side, even below the operating threshold. The example limit applies
+  per winning model, prioritizing small cracks then higher thresholds.
+- `curves.csv` and `fppi.csv` use class-specific FP divided by all images
+  in the subset. At each budget (0.1, 0.5, 1, 3, 5, 10), compare maximum
+  achieved Recall without exceeding the budget. Equal scores enter together.
+  Ties favor fewer FPs then higher thresholds. `thresholds.csv` searches
+  class F2 on full val with the same tie rules (fallback 0.15 without GT).
+  `joint.csv` re-applies all three cuts together and compares with 0.15.
+  The thresholds are reused unchanged on both slices. These are validation
+  estimates and must not be reported as independent test performance.
+- `topk_per_image.csv` and `topk.csv` rank retained boxes stably by score
+  at K = 5, 10, 20, 50, 100, 200. Global selection keeps up to K boxes.
+  Per-class selection pools up to K from each class (up to 3K total,
+  subject to max_det). Compare actual proposals per image when planning
+  SAM cost. Class-agnostic coverage allows one box to cover multiple GTs.
+  Same-class Recall re-matches the selected boxes one-to-one.

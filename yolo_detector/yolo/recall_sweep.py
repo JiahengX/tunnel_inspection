@@ -172,35 +172,46 @@ def evaluate_threshold(images: list[ImageDetections], conf: float, match_iou: fl
     return metrics, matrix.tolist(), size_rows
 
 
-def recall_at_budgets(images: list[ImageDetections], floor: float, budgets: list[tuple[str, float]]) -> list[dict]:
-    """Find the best micro Recall under each cost over every observed score boundary."""
-    gt = np.bincount(np.concatenate([image.gt_classes for image in images]), minlength=NC)
+def score_states(images: list[ImageDetections], floor: float):
+    """Yield strict score thresholds with per-class prediction and TP counts."""
     # Aggregate per-image deltas once. A score boundary is evaluated before adding
     # detections at that score, consistent with the strict confidence comparison.
-    events = defaultdict(lambda: np.zeros(NC + 1, dtype=np.int64))
+    events = defaultdict(lambda: np.zeros((2, NC), dtype=np.int64))
     for image in images:
         active = np.zeros(len(image.scores), dtype=bool)
         previous = np.zeros(NC, dtype=np.int64)
         candidate_predictions = {p for _, p in image.same_pairs}
         order = np.argsort(-image.scores, kind="stable")
+        order = order[image.scores[order] > floor]
         sorted_scores = image.scores[order]
         for indices in np.split(order, np.flatnonzero(np.diff(sorted_scores)) + 1):
             if not indices.size:
                 continue
             active[indices] = True
             delta = events[float(image.scores[indices[0]])]
-            delta[0] += len(indices)
+            delta[0] += np.bincount(image.classes[indices], minlength=NC)
             if candidate_predictions.intersection(indices.tolist()):
                 correct_gt, _ = image.match(active, include_wrong_class=False)
                 counts = np.bincount(image.gt_classes[list(correct_gt)], minlength=NC)
-                delta[1:] += counts - previous
+                delta[1] += counts - previous
                 previous = counts
 
-    state = np.zeros(NC + 1, dtype=np.int64)
+    state = np.zeros((2, NC), dtype=np.int64)
+    for confidence in sorted({1., floor, *events}, reverse=True):
+        if confidence < floor:
+            break
+        yield confidence, state[0].copy(), state[1].copy()
+        if confidence in events:
+            state += events[confidence]
+
+
+def recall_at_budgets(images: list[ImageDetections], floor: float, budgets: list[tuple[str, float]]) -> list[dict]:
+    """Find the best micro Recall under each cost over every observed score boundary."""
+    gt = np.bincount(np.concatenate([image.gt_classes for image in images]), minlength=NC)
     best: dict[tuple[str, float], dict] = {}
-    for confidence in (1.0, *sorted(set(events) - {1.0}, reverse=True), floor):
-        tp = int(state[1:].sum())
-        fp = int(state[0]) - tp
+    for confidence, predicted, correct in score_states(images, floor):
+        tp = int(correct.sum())
+        fp = int(predicted.sum()) - tp
         for unit, budget in budgets:
             cost = fp if unit == "total_fp" else fp / len(images)
             current = best.get((unit, budget))
@@ -210,10 +221,8 @@ def recall_at_budgets(images: list[ImageDetections], floor: float, budgets: list
                     "tp_count": tp, "total_fp_count": fp, "fp_per_image": fp / len(images),
                     "recall": safe_ratio(tp, gt.sum()),
                     **{
-                        f"{prefix}_recall": safe_ratio(state[i + 1], gt[i]) if gt[i] else None
+                        f"{prefix}_recall": safe_ratio(correct[i], gt[i]) if gt[i] else None
                         for i, prefix in enumerate(CLASS_PREFIXES)
                     },
                 }
-        if confidence in events:
-            state += events[confidence]
     return list(best.values())

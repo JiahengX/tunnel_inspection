@@ -156,15 +156,20 @@ def sampling(record, image):
                        max_over_short=peak / short if short else None)
 
 
-def case_rows(record, image, size):
+def original_boxes(record, size):
     # Map native rectangular LetterBox coordinates to original image pixels.
     scale = (np.array(record["original"]) / resized(record["original"], size))[::-1]
 
     def unpad(boxes):
         return ((np.asarray(boxes).reshape(-1, 2) - record["pad"]) * scale).reshape(-1, 4)
 
-    gt = np.column_stack((image.gt_classes, unpad(record["gt_boxes"])))
-    return list(error_rows({"gt": gt}, image, unpad(record["boxes"]), FIXED))
+    return unpad(record["gt_boxes"]), unpad(record["boxes"])
+
+
+def case_rows(record, image, size):
+    boxes, predictions = original_boxes(record, size)
+    gt = np.column_stack((image.gt_classes, boxes))
+    return list(error_rows({"gt": gt}, image, predictions, FIXED))
 
 
 def analyze(records, tag, reference, tables, cases, thresholds):
@@ -304,6 +309,12 @@ def parse_args(argv):
     return args
 
 
+def cache_settings(data, paths):
+    return dict(schema=sweep.CACHE_VERSION, resolution_schema=1, ultralytics=ultralytics.__version__,
+                data=str(data), data_sha256=sweep.sha256(data), split="val",
+                dataset_sha256=sweep.dataset_fingerprint(paths), predict_config=sweep.load_yaml(sweep.PREDICT_CONFIG))
+
+
 def main(argv=None):
     args = parse_args(argv)
     paths, names = sweep._dataset_split(args.data, "val")
@@ -311,9 +322,7 @@ def main(argv=None):
             p.name.casefold() == SPECIAL.casefold() for p in paths) != 1:
         raise ValueError(f"Expected three-class val containing exactly one {SPECIAL} and other images")
     models = {name: checkpoint(args, MODELS[name], 0) for name in args.models}
-    base = dict(schema=sweep.CACHE_VERSION, resolution_schema=1, ultralytics=ultralytics.__version__,
-                data=str(args.data), data_sha256=sweep.sha256(args.data), split="val",
-                dataset_sha256=sweep.dataset_fingerprint(paths), predict_config=sweep.load_yaml(sweep.PREDICT_CONFIG))
+    base = cache_settings(args.data, paths)
     args.output.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(dir=args.output, prefix="val-"))
     settings = dict(base, thresholds=args.thresholds, match_iou=.5, size_edges_960=EDGES,
