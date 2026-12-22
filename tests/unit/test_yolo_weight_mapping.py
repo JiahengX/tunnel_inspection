@@ -153,6 +153,7 @@ def test_baseline_lfp_compares_with_native_loading(official_weights):
     "experiment,lfp_count,expected_target,expected_transfer",
     [
         ("p2_mapped", 0, 902, 588), ("p2_mapped_lfp", 4, 910, 588), ("baseline_lfp", 3, 714, 588),
+        ("p2_mapped_lfp_crack_pos_w2", 4, 910, 588),
         ("p2_mapped_lfp_3scale", 3, 908, 588),
         ("p2_mapped_snake_sfs", 0, 993, 586),
         ("p2_mapped_snake_sfs_p2_only", 0, 932, 588),

@@ -6,6 +6,9 @@ import numpy as np
 from yolo_detector.yolo.recall_sweep import CLASS_PREFIXES, score_states
 
 CELLS = ("p2_mapped", "r2", "p2_mapped_crack_pos_w2", "r2_crack_pos_w2")
+LFP_W2 = "p2_mapped_lfp_crack_pos_w2"
+MAIN_CHAIN = ("baseline", "p2_mapped", "p2_mapped_crack_pos_w2", LFP_W2, "r2_crack_pos_w2")
+COMPARISON_MODELS = (*MAIN_CHAIN, "p2_mapped_lfp", "r2")
 CRACK_BUDGETS = ([("crack_fppi", v) for v in (.1, .5, 1, 3, 5, 10)]
                  + [("crack_fp", v) for v in (10, 20, 50, 100)])
 
@@ -53,17 +56,49 @@ def contrasts(rows, keys, metrics):
                        interaction=interaction)
 
 
-def evaluation_contrasts(tables):
+def sweep_metrics():
     fixed = {m: "higher" for m in ("map50", "map50_95", "micro_f2", "macro_f2",
                                      "small_crack_tp", "small_crack_recall")}
     fixed["crack_background_fp"] = "lower"
     for cls in CLASS_PREFIXES:
         for metric in ("precision", "recall", "tp_count", "fp_count"):
             fixed[f"{cls}_{metric}"] = "lower" if metric == "fp_count" else "higher"
+    return fixed
+
+
+def evaluation_contrasts(tables):
     for table, keys, metrics in (
-        ("sweep", ("conf",), fixed),
+        ("sweep", ("conf",), sweep_metrics()),
         ("budgets", ("budget_type", "budget"), {"recall": "higher", "crack_recall": "higher"}),
         ("crack_budgets", ("budget_type", "budget"), {"crack_recall": "higher", "small_crack_recall": "higher"}),
     ):
         for row in contrasts(tables[table], ("imgsz", "subset", *keys), metrics):
             yield {**dict(source=table, conf=None, budget_type=None, budget=None), **row}
+
+
+def main_ablation(tables):
+    """Adjacent deltas at identical resolution, validation subset and confidence."""
+    metrics = sweep_metrics()
+    budgets = defaultdict(dict)
+    for row in tables["budgets"]:
+        if row["budget_type"] == "fp_per_image":
+            budgets[row["model"], row["imgsz"], row["subset"]][f"recall_fppi_{row['budget']}"] = row["recall"]
+    for row in tables["crack_budgets"]:
+        if row["budget_type"] == "crack_fppi":
+            for metric in ("crack_recall", "small_crack_recall"):
+                budgets[row["model"], row["imgsz"], row["subset"]][f"{metric}_crack_fppi_{row['budget']}"] = row[metric]
+    groups = defaultdict(dict)
+    for row in tables["sweep"]:
+        if row["model"] in MAIN_CHAIN:
+            groups[row["imgsz"], row["subset"], row["conf"]][row["model"]] = row
+    for (size, subset, conf), group in groups.items():
+        previous = {}
+        for step, model in enumerate(MAIN_CHAIN, 1):
+            row = group[model]
+            values = {key: row[key] for key in metrics}
+            values.update(budgets[model, size, subset])
+            delta = {"delta_" + k: v - previous[k] if v is not None and previous.get(k) is not None else None
+                     for k, v in values.items()}
+            yield dict(imgsz=size, subset=subset, conf=conf, step=step, model=model,
+                       previous_model=MAIN_CHAIN[step-2] if step > 1 else None, **values, **delta)
+            previous = values

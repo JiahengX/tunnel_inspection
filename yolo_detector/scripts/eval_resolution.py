@@ -26,8 +26,8 @@ from yolo_detector.yolo.recall_sweep import SIZE_NAMES, native_ap
 from yolo_detector.yolo.yolo.sfs import DynamicMixedSFS
 
 DEFAULT_MODELS = ("baseline", "p2_mapped", "r2")
-MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "p2_mapped_1536": "p2_mapped_1536",
-          "p2_mapped_crack_pos_w2": "p2_mapped_crack_pos_w2", "r2": R2, R2_W2: R2_W2, **{n: n for n in R2_VARIANTS}}
+MODELS = {n: n for n in (*ablation.COMPARISON_MODELS, "p2_mapped_1536", *R2_VARIANTS)}
+MODELS["r2"] = R2
 SPECIAL = "H8_50.jpg"
 EDGES = (32, 96)
 FIXED = .15
@@ -380,10 +380,14 @@ def main(argv=None):
     out = Path(tempfile.mkdtemp(dir=args.output, prefix="val-"))
     settings = dict(base, thresholds=args.thresholds, match_iou=.5, size_edges_960=EDGES,
                     fixed=FIXED, budgets=BUDGETS, image_count=len(paths), runs=[])
+    main_chain = set(ablation.MAIN_CHAIN).issubset(models)
     compare = set(ablation.CELLS).issubset(models)
+    if main_chain or compare:
+        settings.update(crack_budgets=ablation.CRACK_BUDGETS, seed=0)
+    if main_chain:
+        settings["main_chain"] = ablation.MAIN_CHAIN
     if compare:
-        settings.update(crack_budgets=ablation.CRACK_BUDGETS, seed=0,
-                        interaction="(r2_w2 - r2) - (p2_w2 - p2), raw units, single seed")
+        settings["interaction"] = "(r2_w2 - r2) - (p2_w2 - p2), raw units, single seed"
     tables, cases, reference = defaultdict(list), defaultdict(list), {}
     for name, info in models.items():
         for size in sorted(args.imgsz, key=lambda n: (n != 960, n)):
@@ -397,11 +401,13 @@ def main(argv=None):
             settings["runs"].append(dict(**tag, path=info["path"], sha256=info["sha256"], native_args=native,
                                          cache=str(file), reused=reused))
             print(name, size, "cached" if reused else "collected", file)
-            analyze(records, tag, reference, tables, cases, args.thresholds, crack_budgets=compare)
+            analyze(records, tag, reference, tables, cases, args.thresholds, crack_budgets=main_chain or compare)
             del records
     tables["sampling_summary"] = list(sampling_summary(tables["sampling"]))
     for rows in tables.values():
         rows.sort(key=lambda r: (args.models.index(r["model"]), r["imgsz"]))
+    if main_chain:
+        tables["main_ablation"] = list(ablation.main_ablation(tables))
     if compare:
         tables["interactions"] = list(ablation.evaluation_contrasts(tables))
     for entries in cases.values():
@@ -410,7 +416,7 @@ def main(argv=None):
         if rows:
             sweep.write_csv(rows, out / f"{table}.csv", tuple(rows[0]))
     sweep.write_json(out / "settings.json", settings)
-    sweep.write_json(out / "summary.json", {k: tables[k] for k in ("summary", "sweep", "budgets", "sampling_summary", "crack_budgets", "interactions")})
+    sweep.write_json(out / "summary.json", {k: tables[k] for k in ("summary", "sweep", "budgets", "sampling_summary", "crack_budgets", "interactions", "main_ablation")})
     plots(out, tables, cases, args)
     print("Resolution results:", out)
     return out

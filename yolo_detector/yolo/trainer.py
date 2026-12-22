@@ -204,7 +204,7 @@ class YOLOTrainer:
         saved = load_yaml(run / "experiment.resolved.yaml")
         if saved["experiment"] != self.config["experiment"] or saved.get("crack_pos_weight") != weight:
             raise ValueError("Resume experiment does not match checkpoint")
-        if self.config["experiment"] == "r2_crack_pos_w2":
+        if self.config["experiment"] in ("r2_crack_pos_w2", "p2_mapped_lfp_crack_pos_w2"):
             from yolo_detector.scripts.final_experiments import inspect_checkpoint
             inspect_checkpoint(path, self.config["experiment"], saved["train"].get("seed", 0),
                                self.config, wrapper)

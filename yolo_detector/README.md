@@ -1212,3 +1212,36 @@ python -u yolo_detector/scripts/diagnose_assigner.py \
 ```bash
 e=$(ls -td outputs/yolo/eval/r2_crack_pos_w2/val-*/ | head -1) && a=$(ls -td outputs/yolo/analysis/r2_crack_pos_w2/probe-*/ | head -1) && test -n "$e" && test -n "$a" && tar -czf "r2_crack_pos_w2_$(date +%Y%m%d-%H%M%S).tar.gz" "$e" "$a"
 ```
+
+## 五组主消融与 LFP + Crack W2
+
+仅新增训练 `p2_mapped_lfp_crack_pos_w2`。与 `p2_mapped_lfp` 共用四尺度 LFP、无 SFS，均为 2,516,900 个参数。两者从官方 `checkpoints/weights/yolo26n.pt` 校验同一 SHA256 并显式迁移 588/910 个张量。除实验名和输出名外，仅设置顶层 `crack_pos_weight: 2.0`。沿用 960、batch 16、100 epochs、seed 0 和 Ultralytics 8.4.101 默认开启的 AMP。O2O 和 O2M 都只加权分配给裂缝的前景点的裂缝类 BCE。保留原生分配、软标签、归一化和调度。
+
+在仓库根目录运行。测试需提供官方权重。训练输出到 `outputs/yolo/runs/p2_mapped_lfp_crack_pos_w2`，其余实验直接读取已有 best.pt。恢复中断训练时仅给训练命令追加 `--resume outputs/yolo/runs/p2_mapped_lfp_crack_pos_w2/weights/last.pt`。
+
+```bash
+YOLO26N_TEST_WEIGHTS="$PWD/checkpoints/weights/yolo26n.pt" python -m pytest -q -rs tests/unit/test_yolo_crack_loss.py tests/unit/test_yolo_weight_mapping.py tests/unit/test_yolo_final_experiments.py tests/unit/test_yolo_resolution.py
+python -u yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_lfp_crack_pos_w2.yaml
+```
+
+五组主消融与七组完整对照可任选其一。七组会同时生成五组主表和原四组 R2 × W2 交互效应表。
+
+```bash
+# 五组
+python -u yolo_detector/scripts/eval_resolution.py --models baseline p2_mapped p2_mapped_crack_pos_w2 p2_mapped_lfp_crack_pos_w2 r2_crack_pos_w2 --imgsz 960 --batch 1 --device cuda:0 --threshold 0.001 --threshold 0.003 --threshold 0.005 --output outputs/yolo/eval/main_ablation
+
+# 七组
+python -u yolo_detector/scripts/eval_resolution.py --models baseline p2_mapped p2_mapped_crack_pos_w2 p2_mapped_lfp_crack_pos_w2 r2_crack_pos_w2 p2_mapped_lfp r2 --imgsz 960 --batch 1 --device cuda:0 --threshold 0.001 --threshold 0.003 --threshold 0.005 --output outputs/yolo/eval/main_ablation
+
+# 七组 Assigner
+python -u yolo_detector/scripts/diagnose_assigner.py --models baseline p2_mapped p2_mapped_crack_pos_w2 p2_mapped_lfp_crack_pos_w2 r2_crack_pos_w2 p2_mapped_lfp r2 --imgsz 960 --device cuda:0 --train-limit 64 --val-limit 0 --seed 0 --output outputs/yolo/analysis/main_ablation
+
+# 打包上述目录中的评估及诊断报告，不含训练权重及外部预测缓存
+tar -czf "main_ablation_$(date +%Y%m%d-%H%M%S).tar.gz" outputs/yolo/eval/main_ablation/val-*/ outputs/yolo/analysis/main_ablation/probe-*/
+```
+
+使用完整 val、原生后处理、max_det 300、置信度下限 0.001、匹配 IoU 0.5。保留完整扫描，固定比较 0.01、0.03、0.05、0.10、0.15，不逐模型挑选阈值。分别查看 val、without_H8_50、only_H8_50。
+
+- `main_ablation.csv` 对每个分辨率、子集和阈值按上述五组顺序给出绝对值及 `delta_*`（当前减前一组，首行及未定义的差值留空）。比例差乘 100 得百分点。mAP 使用全部低阈值候选，预算指标沿用上节的 FPPI 规则，在同子集的各阈值行重复列出。实际花费及预算工作点见 `budgets.csv` 和 `crack_budgets.csv`。
+- 同时检查小裂缝召回、全部裂缝 FP 和几何背景 FP。FP 增加表示成本增加。比较无 W2 和有 W2 时 P2 到 LFP、LFP 到 R2 的变化，结合 `interactions.csv` 判断组合效果。允许指标下降，单 seed 差值仅作描述。
+- Assigner 的 `gt.csv`、`summary.csv` 和 `classification.csv` 分支统计正样本、Target Score、预测置信度和直接分类梯度。按实际 stride 标注，三尺度 baseline 的 P2 字段留空。原始训练集抽取 64 张，验证集全部使用。

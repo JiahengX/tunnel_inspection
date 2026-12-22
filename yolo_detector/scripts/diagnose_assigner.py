@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from yolo_detector.scripts import eval_conf_sweep as sweep
 from yolo_detector.scripts import final_experiments as final
-from yolo_detector.yolo.crack_ablation import CELLS, contrasts
+from yolo_detector.yolo.crack_ablation import CELLS, COMPARISON_MODELS, contrasts
 from yolo_detector.scripts.diagnose_model import frame, make_batch
 from yolo_detector.yolo.model_loader import load_yolo
 from yolo_detector.yolo.candidate_trace import replay
@@ -96,7 +96,8 @@ def rows_for(observed, raw, criterion, f, tag, tables):
     grad = weight_elements(native_grad, assigned_labels, fg, weight)
     normalizer = max(float(targets.sum()), 1.)
     sizes = [int(x.shape[-2] * x.shape[-1]) for x in raw["feats"]]
-    if sum(sizes) != len(fg):
+    strides = criterion.stride.tolist()
+    if sum(sizes) != len(fg) or len(sizes) != len(strides):
         raise RuntimeError("Feature level layout mismatch")
     levels = torch.repeat_interleave(torch.arange(len(sizes), device=fg.device),
                                     torch.tensor(sizes, device=fg.device))
@@ -124,9 +125,11 @@ def rows_for(observed, raw, criterion, f, tag, tables):
                    positive_bce=float(bce[positive,cls].sum()) / normalizer,
                    positive_grad_abs=float(grad[positive, cls].abs().sum()) / normalizer,
                    native_positive_grad_abs=float(native_grad[positive, cls].abs().sum()) / normalizer)
-        for i in range(len(sizes)):
-            row[f"P{i+2}_candidates"] = int((inside & (levels==i)).sum())
-            row[f"P{i+2}_positives"] = int((positive & (levels==i)).sum())
+        for level in range(2, 6):
+            stride = 2**level
+            mask = levels == strides.index(stride) if stride in strides else None
+            row[f"P{level}_candidates"] = int((inside & mask).sum()) if mask is not None else None
+            row[f"P{level}_positives"] = int((positive & mask).sum()) if mask is not None else None
         for name, values in (("target",target),("iou",iou),("ciou",ciou),
                              ("score",scores[0,positive,cls])):
             row.update({name+"_"+k:v for k,v in stats(values).items()})
@@ -197,7 +200,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     selection = p.add_mutually_exclusive_group(required=True)
     selection.add_argument("--checkpoint", nargs=2, action="append", metavar=("LABEL","PATH"))
-    selection.add_argument("--models", nargs="+", choices=CELLS)
+    selection.add_argument("--models", nargs="+", choices=COMPARISON_MODELS)
     p.add_argument("--runs", type=Path, default=sweep.DEFAULT_MODELS_ROOT)
     p.add_argument("--imgsz", nargs="+", type=int, default=[960,1536])
     p.add_argument("--device", default="cuda:0")
@@ -212,7 +215,7 @@ def main():
         raise RuntimeError("Expected Ultralytics 8.4.101; inspect implementation before changing version")
     if min(args.train_limit,args.val_limit,args.seed)<0 or any(s<32 or s%32 for s in args.imgsz):
         p.error("Invalid limit, seed or resolution")
-    experiments = {label: final.R2 if label == "r2" else label for label in CELLS}
+    experiments = {label: final.R2 if label == "r2" else label for label in COMPARISON_MODELS}
     if args.models:
         args.checkpoint = [(label, args.runs / experiments[label] / "weights/best.pt") for label in args.models]
     if len({x[0] for x in args.checkpoint}) != len(args.checkpoint):
@@ -227,7 +230,7 @@ def main():
                     dense="per-GT coverage, not one-to-one TP; o2m raw only; o2o native cap replay",
                     paths=paths, checkpoints=[], implementation=[])
     for name,path in args.checkpoint:
-        path = sweep.resolve_path(Path(path))
+        path = sweep.resolve_run_checkpoint(sweep.resolve_path(Path(path)))
         print("Loading checkpoint:", name, path, flush=True)
         wrapper = load_yolo(path)
         if name in experiments or name == final.R2:
@@ -235,13 +238,14 @@ def main():
             final.inspect_checkpoint(path, experiment, 0, final.config(experiment), wrapper)
         model = wrapper.model.float().to(args.device).eval()
         head = model.model[-1]
-        if not head.end2end or list(model.stride.tolist()) != [4,8,16,32]:
-            raise RuntimeError("Expected unfused four-scale end-to-end P2 model")
+        if (not head.end2end or head.cv3 is None or model.stride.tolist() not in ([8, 16, 32], [4, 8, 16, 32])
+                or model.names != dict(enumerate(sweep.CLASS_NAMES))):
+            raise RuntimeError("Expected unfused three-class P3-P5 or P2-P5 end-to-end model")
         original = model.args
         model.args = SimpleNamespace(**{**DEFAULT_CFG_DICT, **(original if isinstance(original,dict) else vars(original))})
         criterion = criterion_for(model)
         weight = getattr(model, "crack_pos_weight", 1.0)
-        settings["checkpoints"].append(dict(label=name,crack_pos_weight=weight,path=str(path),sha256=sweep.sha256(path),
+        settings["checkpoints"].append(dict(label=name,strides=model.stride.tolist(),crack_pos_weight=weight,path=str(path),sha256=sweep.sha256(path),
                                            train_args=(wrapper.ckpt or {}).get("train_args"),
                                            epoch=(wrapper.ckpt or {}).get("epoch")))
         for branch in BRANCHES:
@@ -268,12 +272,12 @@ def main():
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
     tables["summary"] = list(summarize(tables["gt"]))
+    for special in (False, True):
+        subset = "only_H8_50" if special else "without_H8_50"
+        selected = (dict(row, split=subset) for row in tables["gt"] if row["split"] == "val"
+                    and (Path(row["image"]).stem.casefold() == "h8_50") == special)
+        tables["summary"].extend(summarize(selected))
     if set(CELLS).issubset(name for name, _ in args.checkpoint):
-        for special in (False, True):
-            subset = "only_H8_50" if special else "without_H8_50"
-            selected = (dict(row, split=subset) for row in tables["gt"] if row["split"] == "val"
-                        and (Path(row["image"]).stem.casefold() == "h8_50") == special)
-            tables["summary"].extend(summarize(selected))
         fields = ("positives_mean", "target_mean_mean", "score_mean_mean",
                   "positive_grad_abs_mean", "native_positive_grad_abs_mean")
         tables["interactions"] = list(contrasts(tables["summary"], ("imgsz", "split", "branch", "cls", "bucket"),

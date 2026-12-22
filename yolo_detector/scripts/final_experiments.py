@@ -13,7 +13,8 @@ from yolo_detector.scripts import eval_conf_sweep as sweep
 from yolo_detector.yolo.final_metrics import operating, report
 from yolo_detector.yolo.router_ablation import MODES, intervention
 from yolo_detector.yolo.trainer import YOLOTrainer
-from yolo_detector.yolo.model_loader import load_yolo
+from yolo_detector.yolo.model_loader import HISTORICAL_RUN_NAMES, load_yolo
+from yolo_detector.yolo.crack_ablation import COMPARISON_MODELS
 from yolo_detector.yolo.yolo.sfs import BranchAwareSpatialRouter
 
 FINAL = "p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual"
@@ -73,12 +74,13 @@ def checkpoint(args, name, seed):
 def inspect_checkpoint(path, name, seed, cfg, wrapper):
     """Validate the actual checkpoint even when supplied directly to diagnostics."""
     model = wrapper.model
-    is_cell = name in ("p2_mapped", "p2_mapped_crack_pos_w2", R2, R2_W2)
+    is_cell = name == R2 or name in COMPARISON_MODELS
+    identities = {cfg["name"], HISTORICAL_RUN_NAMES.get(cfg["name"], cfg["name"])}
     train_args = (wrapper.ckpt or {}).get("train_args") or {}
     if is_cell:
         if (train_args.get("imgsz", 960) != cfg["train"]["imgsz"] or train_args.get("seed", seed) != seed):
             raise ValueError(f"Training resolution or seed mismatch in {path}")
-        if train_args.get("name") and train_args["name"] != cfg["name"]:
+        if train_args.get("name") and train_args["name"] not in identities:
             raise ValueError(f"Training run name mismatch in {path}")
     run = path.parent.parent
     snapshot = run / "experiment.resolved.yaml"
@@ -90,7 +92,8 @@ def inspect_checkpoint(path, name, seed, cfg, wrapper):
         if actual["train"].get("seed", 0) != seed or saved != expected:
             raise ValueError(f"Seed or mapping mismatch in {snapshot}")
         if is_cell:
-            if (actual.get("experiment", name) != name or actual["train"].get("imgsz", 960) != cfg["train"]["imgsz"]
+            if (actual.get("experiment", name) not in identities | {cfg["experiment"], name}
+                    or actual["train"].get("imgsz", 960) != cfg["train"]["imgsz"]
                     or actual.get("crack_pos_weight", 1.) != cfg.get("crack_pos_weight", 1.)):
                 raise ValueError(f"Experiment or Crack loss mismatch in {snapshot}")
     if float(getattr(model, "crack_pos_weight", 1.0)) != float(cfg.get("crack_pos_weight", 1.0)):

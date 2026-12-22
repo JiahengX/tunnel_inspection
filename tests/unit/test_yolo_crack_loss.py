@@ -13,14 +13,14 @@ from ultralytics.utils.loss import E2ELoss
 from yolo_detector.dataset_config import CLASS_NAMES, write_data_yaml
 from yolo_detector.scripts import diagnose_assigner as da, eval_resolution as res
 from yolo_detector.scripts.final_experiments import R2, R2_W2, config
-from yolo_detector.yolo.crack_ablation import CELLS, contrasts, crack_operating_points
+from yolo_detector.yolo.crack_ablation import CELLS, COMPARISON_MODELS, MAIN_CHAIN, LFP_W2, contrasts, crack_operating_points
 from yolo_detector.yolo.crack_loss import CrackDetectionLoss, criterion_for
 from yolo_detector.yolo.trainer import YOLOTrainer
 
 NAME = "p2_mapped_crack_pos_w2"
 
 
-@pytest.fixture(params=[NAME, R2_W2])
+@pytest.fixture(params=[NAME, R2_W2, LFP_W2])
 def model(request):
     model = da.load_yolo(config(request.param)["model"]).model.float().eval()
     model.args = SimpleNamespace(**DEFAULT_CFG_DICT)
@@ -147,7 +147,7 @@ def test_amp_backward(model, device):
         assert torch.isfinite(grad).all() and grad.abs().sum() > 0
 
 
-@pytest.mark.parametrize("experiment", [NAME, R2_W2])
+@pytest.mark.parametrize("experiment", [NAME, R2_W2, LFP_W2])
 def test_setup_save_resume_without_training(tmp_path, monkeypatch, experiment):
     import cv2
     import numpy as np
@@ -225,24 +225,43 @@ def test_weighted_diagnostics(tmp_path, monkeypatch):
     write_data_yaml(tmp_path)
     data = str(tmp_path/"data.yaml")
     common = ["--data", data, "--output", str(tmp_path), "--device", "cpu", "--imgsz", "128"]
-    argv = ["diagnose_assigner.py", *common, "--train-data", data, "--models", *CELLS, "--runs", str(tmp_path)]
-    for label in CELLS:
+    argv = ["diagnose_assigner.py", *common, "--train-data", data, "--models", *COMPARISON_MODELS, "--runs", str(tmp_path)]
+    for label in COMPARISON_MODELS:
         name = res.MODELS[label]
-        wrapper = da.load_yolo(config(name)["model"])
+        if label == "baseline":
+            from ultralytics.nn.tasks import DetectionModel
+            wrapper = da.load_yolo("yolo26n.yaml")
+            wrapper.model = DetectionModel(wrapper.model.yaml, nc=3, verbose=False)
+        else:
+            wrapper = da.load_yolo(config(name)["model"])
         wrapper.model.names = dict(enumerate(da.sweep.CLASS_NAMES))
-        if name in (NAME, R2_W2):
+        if name in (NAME, R2_W2, LFP_W2):
             wrapper.model.crack_pos_weight = 2.
         path = tmp_path/name/"weights/best.pt"
         path.parent.mkdir(parents=True)
         wrapper.save(path)
     monkeypatch.setattr(sys, "argv", argv)
     da.main()
-    out = res.main([*common, "--models", *CELLS, "--runs", str(tmp_path), "--threshold", "0.001"])
+    out = res.main([*common, "--models", *COMPARISON_MODELS, "--runs", str(tmp_path), "--threshold", "0.001"])
     with (out/"summary.csv").open() as f:
         rows = list(csv.DictReader(f))
-    assert len(rows) == 12 and all("crack_background_fp" in r for r in rows)
+    assert len(rows) == 21 and all("crack_background_fp" in r for r in rows)
     with next(tmp_path.glob("probe-*/classification.csv")).open() as f:
         assert {r["crack_pos_weight"] for r in csv.DictReader(f)} == {"1.0", "2.0"}
+    with next(tmp_path.glob("probe-*/gt.csv")).open() as f:
+        baseline = [r for r in csv.DictReader(f) if r["model"] == "baseline"]
+    assert baseline
+    for row in baseline:
+        for field in ("candidates", "positives"):
+            assert row["P2_" + field] == ""
+            assert sum(int(row[f"P{i}_{field}"]) for i in (3, 4, 5)) == int(row[field])
+    with (out/"main_ablation.csv").open() as f:
+        chain = list(csv.DictReader(f))
+    assert tuple(r["model"] for r in chain[:5]) == MAIN_CHAIN
+    assert chain[0]["delta_micro_f2"] == ""
+    assert float(chain[1]["delta_small_crack_tp"]) == float(chain[1]["small_crack_tp"]) - float(chain[0]["small_crack_tp"])
+    assert any(k.startswith("recall_fppi_") for k in chain[0])
+    assert any(k.startswith("small_crack_recall_crack_fppi_") for k in chain[0])
     with (out/"interactions.csv").open() as f:
         interactions = list(csv.DictReader(f))
     assert {r["source"] for r in interactions} == {"sweep", "budgets", "crack_budgets"}
@@ -253,6 +272,8 @@ def test_weighted_diagnostics(tmp_path, monkeypatch):
     wrong.ckpt["train_args"] = {"imgsz": 1536}
     with pytest.raises(ValueError, match="resolution"):
         inspect_checkpoint(tmp_path/"best.pt", "p2_mapped", 0, config("p2_mapped"), wrong)
+    five = res.main([*common, "--models", *MAIN_CHAIN, "--runs", str(tmp_path), "--threshold", "0.001"])
+    assert (five/"main_ablation.csv").read_bytes() == (out/"main_ablation.csv").read_bytes()
     # A valid plain R2 checkpoint cannot stand in for weighted R2, nor can a weighted P2.
     from shutil import copyfile
     for other, error in ((R2, "Crack loss"), (NAME, "Layer count")):
@@ -261,9 +282,16 @@ def test_weighted_diagnostics(tmp_path, monkeypatch):
             res.checkpoint(SimpleNamespace(runs=tmp_path), R2_W2, 0)
 
 
-def test_r2_only_weight_changes():
-    assert config(R2_W2) == dict(config(R2), name=R2_W2, experiment=R2_W2, crack_pos_weight=2.)
-    original, weighted = [da.load_yolo(config(n)["model"]).model for n in (R2, R2_W2)]
+    for other, error in (("p2_mapped_lfp", "Crack loss"), (NAME, "Layer count")):
+        copyfile(tmp_path/other/"weights/best.pt", tmp_path/LFP_W2/"weights/best.pt")
+        with pytest.raises(ValueError, match=error):
+            res.checkpoint(SimpleNamespace(runs=tmp_path), LFP_W2, 0)
+
+
+@pytest.mark.parametrize("base,experiment", [(R2, R2_W2), ("p2_mapped_lfp", LFP_W2)])
+def test_only_weight_changes(base, experiment):
+    assert config(experiment) == dict(config(base), name=experiment, experiment=experiment, crack_pos_weight=2.)
+    original, weighted = [da.load_yolo(config(n)["model"]).model for n in (base, experiment)]
     assert sum(p.numel() for p in original.parameters()) == sum(p.numel() for p in weighted.parameters())
     assert original.state_dict().keys() == weighted.state_dict().keys()
     assert weighted.stride.tolist() == [4, 8, 16, 32]
@@ -281,3 +309,15 @@ def test_crack_cost_and_direction():
     rows = [dict(model=m, cost=c, subset="val") for m, c in zip(CELLS, [4, 3, 8, 5])]
     effect, = contrasts(rows[::-1], ("subset",), {"cost": "lower"})
     assert effect["interaction"] == -2 and effect["direction"] == "lower"
+
+
+def test_main_ablation_signed_steps():
+    from yolo_detector.yolo.crack_ablation import main_ablation, sweep_metrics
+
+    rows = [dict(dict.fromkeys(sweep_metrics()), model=model, imgsz=960, subset="val",
+                 conf=.03, small_crack_tp=tp, crack_fp_count=fp)
+            for model, tp, fp in zip(MAIN_CHAIN, [3, 4, 7, 5, 6], [1, 2, 8, 3, 4])]
+    result = list(main_ablation(dict(sweep=rows[::-1], budgets=[], crack_budgets=[])))
+    assert [r["delta_small_crack_tp"] for r in result] == [None, 1, 3, -2, 1]
+    assert result[3]["delta_crack_fp_count"] == -5
+    assert result[3]["delta_small_crack_recall"] is None
