@@ -75,6 +75,8 @@ def checkpoint(args, name, seed):
         if actual["train"].get("seed", 0) != seed or saved != expected:
             raise ValueError(f"Seed or mapping mismatch in {snapshot}")
     model = load_yolo(path).model
+    if float(getattr(model, "crack_pos_weight", 1.0)) != float(cfg.get("crack_pos_weight", 1.0)):
+        raise ValueError(f"Crack loss configuration mismatch in {path}")
     architecture = model.yaml
     if cfg["model"].endswith(".yaml"):
         expected_yaml = sweep.load_yaml(sweep.resolve_path(Path(cfg["model"])))

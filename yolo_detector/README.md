@@ -1109,3 +1109,52 @@ d=$(ls -td outputs/yolo/analysis/cls_features/probe-*/ | head -1) && tar -czf "$
 - 每个 checkpoint、输入尺寸、分支、层及阶段单独拟合。StandardScaler 和 PCA 仅拟合训练正样本及抽样背景。Logistic Regression 仅拟合训练集对应两类，类别平衡，C=1，阈值 0.5。除全尺寸任务，还比较小裂缝与背景、小裂缝与小水渍。PR-AUC 用梯形积分。分类头原生裂缝分数的 AUC 在相同点上计算。训练指标仅作拟合内参考，验证分完整、仅 H8_50、排除 H8_50 三种。分支正样本可能不同，分支间比较要结合样本量。
 - 先读 summary.md 和 linear_probe.csv。若探针在验证集明显优于原生分数，可进一步排查分类头及监督。若训练与验证表现相差明显，结合 distribution_shift.csv 的标准化中心漂移排查分布变化。若 Neck 与 cls 的表现不同，结合 separability.csv 检查同点的类内/类间距离、余弦和 Silhouette。距离矩阵每类最多抽 512 点，PCA 图每组最多 800 点。不同通道数的绝对距离不可直接比较。
 - low_confidence_analysis.csv 对低分小裂缝逐点比较到训练裂缝和训练背景中心的距离，训练点排除自身。中心缺失时不作判断。结果是候选点级诊断，不能替代 GT 级检测评估或单独证明分配、监督的因果作用。
+
+## P2 mapped Crack Positive-weighted BCE
+
+`p2_mapped_crack_pos_w2` 用于验证提高裂缝分配前景点的分类监督能否改善低置信度漏检。对照组为 `p2_mapped`。使用 Ultralytics 8.4.101，两个实验的模型 YAML、数据、官方 `checkpoints/weights/yolo26n.pt` SHA256 和显式映射相同。输入 960、batch 16、100 epochs、workers 12、默认 seed 0，沿用原优化器和增强设置。
+
+实验 YAML 的顶层 `crack_pos_weight` 默认为 1.0，本组为 2.0。两个分支分别读取自己的原生 Assigner 输出。在逐元素 BCE 后、原归一化前，仅当 foreground 为真且分配类别为 Crack 时，将该位置 Crack 通道的整个 BCE 乘 2。软标签的两个 BCE 项一起缩放，包括已分配但 Target Score 为零的点。背景、其他通道、目标分数、分母、Box/DFL、Loss Gain 与 E2E 调度均沿用原逻辑。该权重也会增强零目标分配点的向下梯度，不能由倍率推断置信度一定提高。
+
+从仓库根目录开始新实验。默认输出 `outputs/yolo/runs/p2_mapped_crack_pos_w2`，已有目录时按 Ultralytics 规则递增。若目录递增，后续命令请使用实际运行目录。
+
+```bash
+python -u yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_crack_pos_w2.yaml
+```
+
+仅在同一实验中断后使用以下续训命令。保留原实验目录内的 `experiment.resolved.yaml`。项目训练入口会检查 last.pt 的倍率、epoch、优化器和实验身份，使用原生断点恢复后重新安装加权 Loss。直接调用第三方训练 CLI 无法恢复项目自定义 Loss。
+
+```bash
+python -u yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/p2_mapped_crack_pos_w2.yaml --resume outputs/yolo/runs/p2_mapped_crack_pos_w2/weights/last.pt
+```
+
+统一评估使用完整 val、原生后处理、floor 0.001 和匹配 IoU 0.5。比较 `summary.csv` 的 mAP、Micro/Macro F2 和固定工作点 0.15，再对照 `sweep.csv` 的 small_crack_tp、crack_background_fp、各类 precision、recall、tp_count、fp_count 及 `budgets.csv` 的固定 FPPI Recall。分别查看 val、without_H8_50 和 only_H8_50。裂缝背景误检限定为与任意 GT 的最大 IoU < 0.1 的裂缝预测。类别混淆、重复检测等还需检查全部 crack_fp_count。
+
+```bash
+python -u yolo_detector/scripts/eval_resolution.py \
+  --models p2_mapped p2_mapped_crack_pos_w2 --imgsz 960 --batch 1 --device cuda:0 \
+  --threshold 0.001 --threshold 0.003 --threshold 0.005 \
+  --output outputs/yolo/eval/crack_pos_w2
+```
+
+Assigner 复查沿用 64 张原始 train、seed 0 与完整 val。`summary.csv` 和 `gt.csv` 可按 branch、Crack、small 查看 Target Score、预测分数和正样本梯度。`classification.csv` 分解已分配类别、其他前景通道和未分配背景。native_logit_gradient_abs_sum 为同一批预测未加权时的值，logit_gradient_abs_sum 按 checkpoint 倍率计算。二者均为除以该分支原生分母、未乘分类增益和分支混合系数的直接 logit 梯度绝对值之和，属于冻结模型复算。不同 checkpoint 的预测及匹配可能变化，只有相同输入 logits 和分配结果的直接梯度才满足精确倍率。
+
+```bash
+python -u yolo_detector/scripts/diagnose_assigner.py \
+  --checkpoint p2_mapped outputs/yolo/runs/p2_mapped/weights/best.pt \
+  --checkpoint p2_mapped_crack_pos_w2 outputs/yolo/runs/p2_mapped_crack_pos_w2/weights/best.pt \
+  --imgsz 960 --device cuda:0 --train-limit 64 --val-limit 0 --seed 0 \
+  --output outputs/yolo/analysis/crack_pos_w2
+```
+
+打包最近一次统一评估和 Assigner 复查的结果，不含预测缓存、训练权重和数据集。
+
+```bash
+e=$(ls -td outputs/yolo/eval/crack_pos_w2/val-*/ | head -1) && a=$(ls -td outputs/yolo/analysis/crack_pos_w2/probe-*/ | head -1) && test -n "$e" && test -n "$a" && tar -czf "crack_pos_w2_$(date +%Y%m%d-%H%M%S).tar.gz" "$e" "$a"
+```
+
+单元测试与临时 checkpoint 保存恢复检查不执行训练循环。
+
+```bash
+python -m pytest -q tests/unit/test_yolo_crack_loss.py
+```

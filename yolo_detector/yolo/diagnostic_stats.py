@@ -9,6 +9,7 @@ import torch
 import ultralytics
 from ultralytics.cfg import DEFAULT_CFG_DICT
 from ultralytics.utils.loss import E2ELoss
+from yolo_detector.yolo.crack_loss import criterion_for
 
 from yolo_detector.dataset_config import CLASS_NAMES
 from yolo_detector.yolo.yolo.sfs import ResidualSnakeSFS, SnakeSFS
@@ -125,7 +126,7 @@ def class_gradients(model, images, batch, policy=None):
                     stack.callback(p.requires_grad_, False)
                     p.requires_grad_(True)
         params = [p for group in groups.values() for p in group]
-        criterion = E2ELoss(model)
+        criterion = criterion_for(model)
         if policy:
             criterion.o2m, criterion.o2o = policy["o2m"], policy["o2o"]
         assignments = {}

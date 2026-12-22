@@ -23,6 +23,7 @@ def parse_args() -> argparse.Namespace:
         default=Path(DEFAULT_CONFIG),
     )
     parser.add_argument("--data", type=Path, default=None)
+    parser.add_argument("--resume", type=Path, help="Resume the weighted experiment from its own unfinished last.pt")
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)
     parser.add_argument("--imgsz", type=int, default=None)

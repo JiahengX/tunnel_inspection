@@ -24,6 +24,7 @@ from yolo_detector.scripts import eval_conf_sweep as sweep
 from yolo_detector.scripts.diagnose_model import frame, make_batch
 from yolo_detector.yolo.model_loader import load_yolo
 from yolo_detector.yolo.candidate_trace import replay
+from yolo_detector.yolo.crack_loss import criterion_for, weight_elements
 
 BRANCHES = ("one2many", "one2one")
 
@@ -85,7 +86,12 @@ def rows_for(observed, raw, criterion, f, tag, tables):
     logits = raw["scores"][0].transpose(0, 1).float()
     if logits.shape != targets.shape:
         raise RuntimeError("Unexpected classification layout")
-    bce = criterion.bce(logits, targets.float())
+    weight = getattr(criterion, "crack_pos_weight", 1.0)
+    assigned_labels = observed["output"][0][0].long()
+    native_bce = criterion.bce(logits, targets.float())
+    bce = weight_elements(native_bce, assigned_labels, fg, weight)
+    native_grad = logits.sigmoid() - targets
+    grad = weight_elements(native_grad, assigned_labels, fg, weight)
     normalizer = max(float(targets.sum()), 1.)
     sizes = [int(x.shape[-2] * x.shape[-1]) for x in raw["feats"]]
     if sum(sizes) != len(fg):
@@ -112,7 +118,10 @@ def rows_for(observed, raw, criterion, f, tag, tables):
         row = dict(**tag, gt_index=g, cls=sweep.CLASS_NAMES[cls], size_960=size,
                    bucket=bucket, short_960=short, candidates=int(inside.sum()),
                    positives=int(positive.sum()), target_sum=float(target.sum()),
-                   positive_bce=float(bce[positive,cls].sum()) / normalizer)
+                   crack_pos_weight=weight,
+                   positive_bce=float(bce[positive,cls].sum()) / normalizer,
+                   positive_grad_abs=float(grad[positive, cls].abs().sum()) / normalizer,
+                   native_positive_grad_abs=float(native_grad[positive, cls].abs().sum()) / normalizer)
         for i in range(len(sizes)):
             row[f"P{i+2}_candidates"] = int((inside & (levels==i)).sum())
             row[f"P{i+2}_positives"] = int((positive & (levels==i)).sum())
@@ -121,17 +130,18 @@ def rows_for(observed, raw, criterion, f, tag, tables):
             row.update({name+"_"+k:v for k,v in stats(values).items()})
         tables["gt"].append(row)
     for cls, label in enumerate(sweep.CLASS_NAMES):
-        positive = fg & (targets[:,cls] > 0)
         # Assigned class with a zero soft target remains foreground, not background.
-        assigned = observed["output"][0][0].long() == cls
+        assigned = assigned_labels == cls
         positive = fg & assigned
         for name, mask in (("assigned_class",positive),("other_foreground",fg & ~assigned),
                            ("background",~fg)):
             tables["classification"].append(dict(**tag, cls=label, component=name,
                 count=int(mask.sum()), bce_sum=float(bce[mask,cls].sum()),
                 bce_normalized=float(bce[mask,cls].sum())/normalizer,
-                normalizer=normalizer,
-                logit_gradient_abs_sum=float((logits.sigmoid()-targets)[mask,cls].abs().sum())/normalizer))
+                normalizer=normalizer, crack_pos_weight=weight,
+                native_bce_sum=float(native_bce[mask,cls].sum()),
+                native_logit_gradient_abs_sum=float(native_grad[mask,cls].abs().sum())/normalizer,
+                logit_gradient_abs_sum=float(grad[mask,cls].abs().sum())/normalizer))
 
 
 def dense_rows(head, raw, f, tag, tables):
@@ -173,7 +183,7 @@ def summarize(rows):
     for key, group in groups.items():
         row = dict(zip(("model","imgsz","split","branch","cls","bucket"),key))
         row.update(gt_count=len(group), zero_positive=sum(r["positives"]==0 for r in group))
-        for field in ("candidates","positives","target_sum","target_mean","iou_mean","ciou_mean",
+        for field in ("candidates","positives","positive_grad_abs","native_positive_grad_abs","target_sum","target_mean","iou_mean","ciou_mean",
                       "score_mean","P2_positives","P3_positives","P4_positives","P5_positives"):
             values = [r[field] for r in group if r[field] is not None]
             row[field+"_mean"] = float(np.mean(values)) if values else None
@@ -205,7 +215,7 @@ def main():
     tables = defaultdict(list)
     settings = dict(args=vars(args), ultralytics=ultralytics.__version__, torch=torch.__version__,
                     geometry="square LetterBox, eval FP32, batch1, no augmentation",
-                    loss="per-branch unweighted native BCE / native target sum clamp; not historical loss",
+                    loss="per-branch checkpoint-weighted BCE and direct logit gradients / native target sum clamp, before gains and E2E mixing; recomputed",
                     dense="per-GT coverage, not one-to-one TP; o2m raw only; o2o native cap replay",
                     paths=paths, checkpoints=[], implementation=[])
     for name,path in args.checkpoint:
@@ -218,8 +228,11 @@ def main():
             raise RuntimeError("Expected unfused four-scale end-to-end P2 model")
         original = model.args
         model.args = SimpleNamespace(**{**DEFAULT_CFG_DICT, **(original if isinstance(original,dict) else vars(original))})
-        criterion = E2ELoss(model)
-        settings["checkpoints"].append(dict(label=name,path=str(path),sha256=sweep.sha256(path),
+        criterion = criterion_for(model)
+        weight = getattr(model, "crack_pos_weight", 1.0)
+        if name == "p2_mapped_crack_pos_w2" and weight != 2.0:
+            raise ValueError("Expected a Crack-weighted checkpoint")
+        settings["checkpoints"].append(dict(label=name,crack_pos_weight=weight,path=str(path),sha256=sweep.sha256(path),
                                            train_args=(wrapper.ckpt or {}).get("train_args"),
                                            epoch=(wrapper.ckpt or {}).get("epoch")))
         for branch in BRANCHES:

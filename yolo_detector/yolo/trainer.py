@@ -187,7 +187,33 @@ class YOLOTrainer:
             self.model.add_callback("on_train_epoch_start", start_router_epoch)
             self.model.add_callback("on_train_epoch_end", finish_router_epoch)
 
+    def _resume_crack_run(self, checkpoint, weight, overrides):
+        path = resolve_project_path(checkpoint).resolve()
+        if not path.is_file() or path.name != "last.pt":
+            raise ValueError("Resume requires an unfinished last.pt")
+        wrapper = load_yolo(path)
+        ckpt = wrapper.ckpt
+        if (getattr(wrapper.model, "crack_pos_weight", None) != weight
+                or ckpt.get("optimizer") is None or ckpt.get("epoch", -1) < 0
+                or ckpt["epoch"] + 1 >= ckpt["train_args"]["epochs"]):
+            raise ValueError("Incompatible weight or completed checkpoint")
+        run = path.parent.parent
+        saved = load_yaml(run / "experiment.resolved.yaml")
+        if saved["experiment"] != self.config["experiment"] or saved.get("crack_pos_weight") != weight:
+            raise ValueError("Resume experiment does not match checkpoint")
+        # Native resume loads the optimizer, EMA, epoch and scheduling state.
+        # Never reapply the official initialization or overwrite its mapping report.
+        return self.model.train(resume=str(path), pretrained=False, save_dir=str(run), **overrides)
+
     def train(self, **overrides: Any):
+        weight = float(self.config.get("crack_pos_weight", 1.0))
+        if weight != 1.0:
+            from functools import partial
+            from yolo_detector.yolo.crack_loss import install_crack_loss
+
+            self.model.add_callback("on_pretrain_routine_end", partial(install_crack_loss, weight=weight))
+            if overrides.get("resume"):
+                return self._resume_crack_run(overrides.pop("resume"), weight, overrides)
         train_cfg = dict(self.config.get("train", {}))
         use_weighted_sampler = bool(train_cfg.pop("use_weighted_sampler", False))
         weighted_sampler_reference_data = train_cfg.pop("weighted_sampler_reference_data", str(ORIGINAL_DATASET_DIR))

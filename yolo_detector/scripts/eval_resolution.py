@@ -25,7 +25,8 @@ from yolo_detector.yolo.recall_sweep import SIZE_NAMES, native_ap
 from yolo_detector.yolo.yolo.sfs import DynamicMixedSFS
 
 DEFAULT_MODELS = ("baseline", "p2_mapped", "r2")
-MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "p2_mapped_1536": "p2_mapped_1536", "r2": R2, **{n: n for n in R2_VARIANTS}}
+MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "p2_mapped_1536": "p2_mapped_1536",
+          "p2_mapped_crack_pos_w2": "p2_mapped_crack_pos_w2", "r2": R2, **{n: n for n in R2_VARIANTS}}
 SPECIAL = "H8_50.jpg"
 EDGES = (32, 96)
 FIXED = .15
@@ -116,6 +117,14 @@ def detection(record, size, reference):
 def metrics(images, conf, *, ap=True):
     row, matrix, sizes = sweep.evaluate_threshold(images, conf, .5, EDGES, compute_ap=ap)
     counts = np.sum(matrix, axis=0)[:-1]
+    for c, prefix in enumerate(sweep.CLASS_PREFIXES):
+        row[f"{prefix}_tp_count"] = matrix[c][c]
+        row[f"{prefix}_fp_count"] = sum(matrix[c]) - matrix[c][c]
+    # Geometric background only. Wrong classes, duplicates and localization
+    # errors overlapping any GT at IoU >= .1 are excluded.
+    row["crack_background_fp"] = sum(int(np.count_nonzero(
+        (im.classes == 0) & (im.scores > conf) & (im.iou.max(axis=0, initial=0) < .1)
+    )) for im in images)
     row["macro_f2"] = row["f2"]
     row["weighted_f2"] = float(np.dot(counts, [row[f"{p}_f2"] for p in sweep.CLASS_PREFIXES])
                                / max(1, counts.sum()))
