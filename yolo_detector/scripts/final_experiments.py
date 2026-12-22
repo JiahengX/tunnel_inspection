@@ -18,11 +18,13 @@ from yolo_detector.yolo.yolo.sfs import BranchAwareSpatialRouter
 
 FINAL = "p2_mapped_lfp_dynamic_mixed_sfs_6s2p_p2_only_residual"
 R2 = "p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual"
+R2_W2 = "r2_crack_pos_w2"
 FIXED_R2 = ("r2_snake100_spiral025", "r2_snake050_spiral025")
 SELF_R2 = "r2_p2_self_sampling"
 DUAL_R2 = "r2_dual_source_sampling"
 SEPARATE_BN_R2 = "r2_dual_source_separate_bn"
 R2_VARIANTS = (*FIXED_R2, SELF_R2, DUAL_R2, SEPARATE_BN_R2)
+R2_FAMILY = (R2, R2_W2, *R2_VARIANTS)
 MAIN = ("baseline", "p2_mapped", "p2_mapped_lfp", FINAL)
 CONFIG = sweep.PROJECT_ROOT / "yolo_detector/configs/experiments"
 BUDGETS = [("fp_per_image", v) for v in sweep.DEFAULT_FPPI] + [("total_fp", 20)]
@@ -65,6 +67,19 @@ def checkpoint(args, name, seed):
     path = sweep.resolve_run_checkpoint(args.runs / cfg["name"] / "weights/best.pt")
     if not path.is_file():
         raise FileNotFoundError(path)
+    return inspect_checkpoint(path, name, seed, cfg, load_yolo(path))
+
+
+def inspect_checkpoint(path, name, seed, cfg, wrapper):
+    """Validate the actual checkpoint even when supplied directly to diagnostics."""
+    model = wrapper.model
+    is_cell = name in ("p2_mapped", "p2_mapped_crack_pos_w2", R2, R2_W2)
+    train_args = (wrapper.ckpt or {}).get("train_args") or {}
+    if is_cell:
+        if (train_args.get("imgsz", 960) != cfg["train"]["imgsz"] or train_args.get("seed", seed) != seed):
+            raise ValueError(f"Training resolution or seed mismatch in {path}")
+        if train_args.get("name") and train_args["name"] != cfg["name"]:
+            raise ValueError(f"Training run name mismatch in {path}")
     run = path.parent.parent
     snapshot = run / "experiment.resolved.yaml"
     actual = sweep.load_yaml(snapshot) if snapshot.exists() else {}
@@ -74,7 +89,10 @@ def checkpoint(args, name, seed):
         saved = json.loads(json.dumps(actual.get("weight_mapping")))
         if actual["train"].get("seed", 0) != seed or saved != expected:
             raise ValueError(f"Seed or mapping mismatch in {snapshot}")
-    model = load_yolo(path).model
+        if is_cell:
+            if (actual.get("experiment", name) != name or actual["train"].get("imgsz", 960) != cfg["train"]["imgsz"]
+                    or actual.get("crack_pos_weight", 1.) != cfg.get("crack_pos_weight", 1.)):
+                raise ValueError(f"Experiment or Crack loss mismatch in {snapshot}")
     if float(getattr(model, "crack_pos_weight", 1.0)) != float(cfg.get("crack_pos_weight", 1.0)):
         raise ValueError(f"Crack loss configuration mismatch in {path}")
     architecture = model.yaml
@@ -86,12 +104,18 @@ def checkpoint(args, name, seed):
         for layer, (inputs, _, kind, _) in zip(model.model, layers):
             if layer.f != inputs or type(layer).__name__ != kind.split(".")[-1]:
                 raise ValueError(f"Layer {layer.i} does not match {cfg['model']}")
-        if "dynamic_mixed" in name or name in R2_VARIANTS:
+        if "dynamic_mixed" in name or name in R2_FAMILY:
             sampling = model.model[23].snake_sfs
-            if sampling.snake_heads != (6 if name in (FINAL, R2, *R2_VARIANTS) else 4):
+            if sampling.snake_heads != (6 if name in (FINAL, *R2_FAMILY) else 4):
                 raise ValueError(f"Unexpected Router head allocation in {path}")
-            if isinstance(sampling.router, BranchAwareSpatialRouter) != (name in (R2, *R2_VARIANTS)):
+            if isinstance(sampling.router, BranchAwareSpatialRouter) != (name in R2_FAMILY):
                 raise ValueError(f"Unexpected Router type in {path}")
+            if name in (R2, R2_W2) and (
+                sampling.n_heads != 8 or sampling.n_points != 5
+                or tuple(sampling.directions) != (0, 30, 60, 90, 120, 150)
+                or sampling.spacing != 1 or sampling.max_step_offset != 1
+            ):
+                raise ValueError(f"Unexpected R2 sampling geometry in {path}")
             expected_scales = tuple(layers[23][3][-2:]) if name in R2_VARIANTS else (1., 1.)
             if (sampling.snake_scale, sampling.spiral_scale) != expected_scales:
                 raise ValueError(f"Sampling scales in {path} do not match {cfg['model']}")
@@ -105,7 +129,7 @@ def checkpoint(args, name, seed):
     if recorded and cfg.get("weight_mapping"):
         count = recorded["summary"]["transferred_tensors"]
         expected = 586 if name == "p2_mapped_snake_sfs" else 588
-        if (name.startswith("p2_mapped") or name in R2_VARIANTS) and count != expected:
+        if (name.startswith("p2_mapped") or name in R2_FAMILY) and count != expected:
             raise ValueError(f"Unexpected transfer count {count} in {mapping}")
     if not actual:
         print("No resolved training snapshot, using repository config", path)
@@ -221,7 +245,7 @@ def main(argv=None):
     args.split = "val" if args.task in ("router", "benchmark", "val") else "test"
     if args.task == "router":
         args.models = args.models or [FINAL]
-        if len(args.models) != 1 or args.models[0] not in (FINAL, R2, *R2_VARIANTS):
+        if len(args.models) != 1 or args.models[0] not in (FINAL, *R2_FAMILY):
             parser.error("Choose one 6S2P experiment for router ablation")
     else:
         args.models = args.models or (MAIN[1:] if args.task in ("seeds", "summary") else MAIN)

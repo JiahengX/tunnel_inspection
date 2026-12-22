@@ -20,13 +20,14 @@ if str(ROOT) not in sys.path:
 
 from yolo_detector.scripts import eval_conf_sweep as sweep
 from yolo_detector.scripts.diagnose_model import error_rows, panel
-from yolo_detector.scripts.final_experiments import R2_VARIANTS, NATIVE, R2, checkpoint
+from yolo_detector.scripts.final_experiments import R2_VARIANTS, NATIVE, R2, R2_W2, checkpoint
+from yolo_detector.yolo import crack_ablation as ablation
 from yolo_detector.yolo.recall_sweep import SIZE_NAMES, native_ap
 from yolo_detector.yolo.yolo.sfs import DynamicMixedSFS
 
 DEFAULT_MODELS = ("baseline", "p2_mapped", "r2")
 MODELS = {"baseline": "baseline", "p2_mapped": "p2_mapped", "p2_mapped_1536": "p2_mapped_1536",
-          "p2_mapped_crack_pos_w2": "p2_mapped_crack_pos_w2", "r2": R2, **{n: n for n in R2_VARIANTS}}
+          "p2_mapped_crack_pos_w2": "p2_mapped_crack_pos_w2", "r2": R2, R2_W2: R2_W2, **{n: n for n in R2_VARIANTS}}
 SPECIAL = "H8_50.jpg"
 EDGES = (32, 96)
 FIXED = .15
@@ -200,7 +201,7 @@ def size_precision(sizes, group, predicted_sizes, conf):
         row.update(fp_count=wrong, precision=row["tp_count"] / total if total else None)
 
 
-def analyze(records, tag, reference, tables, cases, thresholds):
+def analyze(records, tag, reference, tables, cases, thresholds, *, crack_budgets=False):
     images = []
     predicted_sizes = {}
     special = []
@@ -228,6 +229,9 @@ def analyze(records, tag, reference, tables, cases, thresholds):
         ap50, ap95 = native_ap(group, [np.ones_like(im.scores, dtype=bool) for im in group])
         budgets = sweep.recall_at_budgets(group, NATIVE["conf"], BUDGETS)
         tables["budgets"].extend({**common, **b} for b in budgets)
+        if crack_budgets:
+            points = ablation.crack_operating_points(group, NATIVE["conf"])
+            tables["crack_budgets"].extend({**common, **b} for b in points)
         for conf in thresholds:
             row, sizes = metrics(group, conf)
             size_precision(sizes, group, predicted_sizes, conf)
@@ -376,31 +380,37 @@ def main(argv=None):
     out = Path(tempfile.mkdtemp(dir=args.output, prefix="val-"))
     settings = dict(base, thresholds=args.thresholds, match_iou=.5, size_edges_960=EDGES,
                     fixed=FIXED, budgets=BUDGETS, image_count=len(paths), runs=[])
+    compare = set(ablation.CELLS).issubset(models)
+    if compare:
+        settings.update(crack_budgets=ablation.CRACK_BUDGETS, seed=0,
+                        interaction="(r2_w2 - r2) - (p2_w2 - p2), raw units, single seed")
     tables, cases, reference = defaultdict(list), defaultdict(list), {}
     for name, info in models.items():
         for size in sorted(args.imgsz, key=lambda n: (n != 960, n)):
-            native = dict(NATIVE, imgsz=size, batch=args.batch, device=args.device)
+            native = dict(NATIVE, imgsz=size, batch=args.batch, device=args.device, max_det=300)
             cache = args.output / "prediction_cache" / str(size)
             cache.mkdir(parents=True, exist_ok=True)
             records, file, reused = sweep.load_predictions(
                 Path(info["path"]), args.data, paths, cache, dict(base, native_args=native, model=name),
-                native, out / "native" / f"{name}_{size}", observer=Observation(name in ("r2", *R2_VARIANTS)))
+                native, out / "native" / f"{name}_{size}", observer=Observation(name in ("r2", R2_W2, *R2_VARIANTS)))
             tag = dict(model=name, imgsz=size)
             settings["runs"].append(dict(**tag, path=info["path"], sha256=info["sha256"], native_args=native,
                                          cache=str(file), reused=reused))
             print(name, size, "cached" if reused else "collected", file)
-            analyze(records, tag, reference, tables, cases, args.thresholds)
+            analyze(records, tag, reference, tables, cases, args.thresholds, crack_budgets=compare)
             del records
     tables["sampling_summary"] = list(sampling_summary(tables["sampling"]))
     for rows in tables.values():
         rows.sort(key=lambda r: (args.models.index(r["model"]), r["imgsz"]))
+    if compare:
+        tables["interactions"] = list(ablation.evaluation_contrasts(tables))
     for entries in cases.values():
         entries.sort(key=lambda e: (args.models.index(e[0]["model"]), e[0]["imgsz"]))
     for table, rows in tables.items():
         if rows:
             sweep.write_csv(rows, out / f"{table}.csv", tuple(rows[0]))
     sweep.write_json(out / "settings.json", settings)
-    sweep.write_json(out / "summary.json", {k: tables[k] for k in ("summary", "sweep", "budgets", "sampling_summary")})
+    sweep.write_json(out / "summary.json", {k: tables[k] for k in ("summary", "sweep", "budgets", "sampling_summary", "crack_budgets", "interactions")})
     plots(out, tables, cases, args)
     print("Resolution results:", out)
     return out

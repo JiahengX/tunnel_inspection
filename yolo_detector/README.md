@@ -1158,3 +1158,57 @@ e=$(ls -td outputs/yolo/eval/crack_pos_w2/val-*/ | head -1) && a=$(ls -td output
 ```bash
 python -m pytest -q tests/unit/test_yolo_crack_loss.py
 ```
+
+## R2 × Crack Positive-weighted BCE
+
+本次仅新增 `r2_crack_pos_w2`。仓库中的 `r2` 是评估别名，对应 `p2_mapped_lfp_dynamic_mixed_sfs_6s2p_branch_aware_p2_only_residual`。新 YAML 与该实验只差 experiment、name 和顶层 crack_pos_weight=2.0。两者均为 2,617,851 个参数，按相同 SHA256 与映射从官方 `checkpoints/weights/yolo26n.pt` 迁移 588/964 个张量。四尺度 LFP、6 Snake + 2 Spiral、Branch-aware Router、P2 残差、两个 1.0 采样倍率、优化器及数据增强均保持一致。
+
+|评估名称|特征结构|已分配裂缝前景的 Crack BCE 倍率|
+|---|---|---:|
+|p2_mapped|P2 mapped|1|
+|r2|R2|1|
+|p2_mapped_crack_pos_w2|P2 mapped|2|
+|r2_crack_pos_w2|R2|2|
+
+以下命令在仓库根目录、Ultralytics 8.4.101 环境执行。单元测试的官方映射及断点测试需要官方权重文件，可用 YOLO26N_TEST_WEIGHTS 指定位置。测试只初始化 Trainer 和模拟断点，不执行训练循环。
+
+```bash
+python -m pytest -q tests/unit/test_yolo_crack_loss.py
+```
+
+仅训练第四组，默认输出 `outputs/yolo/runs/r2_crack_pos_w2`。单卡、960、batch 16、100 epochs、seed 0、AMP 开启。已有目录时 Ultralytics 会递增目录名。下列四组对比命令使用各配置对应的标准目录。
+
+```bash
+python -u yolo_detector/scripts/train.py --config yolo_detector/configs/experiments/r2_crack_pos_w2.yaml
+```
+
+如需恢复中断的同一实验，在上述训练命令后追加 `--resume outputs/yolo/runs/r2_crack_pos_w2/weights/last.pt`。保留同目录下的实验快照和权重映射记录。恢复后继续记录 Alpha 和 Router 统计。
+
+统一评估使用同一完整 val、960、batch=1、原生后处理、max_det=300、conf floor=0.001、IoU=0.5。四组都使用各自 best.pt，核对网络连接、倍率和可用的训练及映射记录。
+
+```bash
+python -u yolo_detector/scripts/eval_resolution.py \
+  --models p2_mapped r2 p2_mapped_crack_pos_w2 r2_crack_pos_w2 \
+  --imgsz 960 --batch 1 --device cuda:0 \
+  --threshold 0.001 --threshold 0.003 --threshold 0.005 \
+  --output outputs/yolo/eval/r2_crack_pos_w2
+```
+
+- `summary.csv` 的工作点为 0.15，mAP 使用全部过 floor 的预测。`sweep.csv` 给出各阈值下 small_crack_tp、crack_fp_count、crack_background_fp 和各类 Precision、Recall、TP、FP。几何背景要求与所有 GT 的最大 IoU < 0.1。
+- `budgets.csv` 按全类别 FPPI 上限选择最高 Micro Recall。`crack_budgets.csv` 独立限制全部裂缝 FP（10、20、50、100）或裂缝 FPPI（0.1、0.5、1、3、5、10），分母含无裂缝图像。逐个实际分数边界选择最多裂缝 TP，平局优先较少裂缝 FP、再取更高阈值。相同分数一起进入。小裂缝 Recall 沿用该阈值。查看实际花费，预算不一定用满。这些是验证集上的可达工作点，不能作为独立测试结果。
+- 四组齐全时输出 `interactions.csv`，按相同分辨率、子集和阈值或预算对齐。交互量 = (R2_W2 − R2) − (P2_W2 − P2)。保留原始单位，比例差乘 100 得百分点。对 higher 指标，正值表示 W2 在 R2 上的增量更大。对 lower 指标，如裂缝 FP，负值表示 W2 在 R2 上引入的额外代价更小。结合各组绝对值比较，分别检查 val、without_H8_50 和 only_H8_50。单个 seed 无法证明统计显著性。
+
+Assigner 复查用同一批原始 train 抽样和完整 val。保留原有显式 `--checkpoint LABEL PATH` 接口。四组模式下 `summary.csv` 同时报告包含和排除 H8_50 及该图单独的结果。`interactions.csv` 按分支、类别和尺寸汇总每个 GT 的正样本数量、Target Score、置信度和正样本直接 logit 梯度，标记为 descriptive。无正样本的 GT 不参与该 GT 的平均分数计算。结合 `classification.csv` 比较分配正样本与未分配背景的梯度，并区分加权值与同一预测的原生梯度。
+
+```bash
+python -u yolo_detector/scripts/diagnose_assigner.py \
+  --models p2_mapped r2 p2_mapped_crack_pos_w2 r2_crack_pos_w2 \
+  --imgsz 960 --device cuda:0 --train-limit 64 --val-limit 0 --seed 0 \
+  --output outputs/yolo/analysis/r2_crack_pos_w2
+```
+
+以下一行打包两个输出目录中最近一次的结果，排除训练权重、数据集和预测缓存。
+
+```bash
+e=$(ls -td outputs/yolo/eval/r2_crack_pos_w2/val-*/ | head -1) && a=$(ls -td outputs/yolo/analysis/r2_crack_pos_w2/probe-*/ | head -1) && test -n "$e" && test -n "$a" && tar -czf "r2_crack_pos_w2_$(date +%Y%m%d-%H%M%S).tar.gz" "$e" "$a"
+```

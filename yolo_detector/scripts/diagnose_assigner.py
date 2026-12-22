@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from yolo_detector.scripts import eval_conf_sweep as sweep
+from yolo_detector.scripts import final_experiments as final
+from yolo_detector.yolo.crack_ablation import CELLS, contrasts
 from yolo_detector.scripts.diagnose_model import frame, make_batch
 from yolo_detector.yolo.model_loader import load_yolo
 from yolo_detector.yolo.candidate_trace import replay
@@ -193,7 +195,10 @@ def summarize(rows):
 @torch.no_grad()
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--checkpoint", nargs=2, action="append", required=True, metavar=("LABEL","PATH"))
+    selection = p.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--checkpoint", nargs=2, action="append", metavar=("LABEL","PATH"))
+    selection.add_argument("--models", nargs="+", choices=CELLS)
+    p.add_argument("--runs", type=Path, default=sweep.DEFAULT_MODELS_ROOT)
     p.add_argument("--imgsz", nargs="+", type=int, default=[960,1536])
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--data", type=Path, default=sweep.AUGMENTED_DATA_YAML)
@@ -207,6 +212,9 @@ def main():
         raise RuntimeError("Expected Ultralytics 8.4.101; inspect implementation before changing version")
     if min(args.train_limit,args.val_limit,args.seed)<0 or any(s<32 or s%32 for s in args.imgsz):
         p.error("Invalid limit, seed or resolution")
+    experiments = {label: final.R2 if label == "r2" else label for label in CELLS}
+    if args.models:
+        args.checkpoint = [(label, args.runs / experiments[label] / "weights/best.pt") for label in args.models]
     if len({x[0] for x in args.checkpoint}) != len(args.checkpoint):
         p.error("Duplicate checkpoint label")
     paths = split_paths(args)
@@ -222,6 +230,9 @@ def main():
         path = sweep.resolve_path(Path(path))
         print("Loading checkpoint:", name, path, flush=True)
         wrapper = load_yolo(path)
+        if name in experiments or name == final.R2:
+            experiment = experiments.get(name, name)
+            final.inspect_checkpoint(path, experiment, 0, final.config(experiment), wrapper)
         model = wrapper.model.float().to(args.device).eval()
         head = model.model[-1]
         if not head.end2end or list(model.stride.tolist()) != [4,8,16,32]:
@@ -230,8 +241,6 @@ def main():
         model.args = SimpleNamespace(**{**DEFAULT_CFG_DICT, **(original if isinstance(original,dict) else vars(original))})
         criterion = criterion_for(model)
         weight = getattr(model, "crack_pos_weight", 1.0)
-        if name == "p2_mapped_crack_pos_w2" and weight != 2.0:
-            raise ValueError("Expected a Crack-weighted checkpoint")
         settings["checkpoints"].append(dict(label=name,crack_pos_weight=weight,path=str(path),sha256=sweep.sha256(path),
                                            train_args=(wrapper.ckpt or {}).get("train_args"),
                                            epoch=(wrapper.ckpt or {}).get("epoch")))
@@ -259,6 +268,16 @@ def main():
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
     tables["summary"] = list(summarize(tables["gt"]))
+    if set(CELLS).issubset(name for name, _ in args.checkpoint):
+        for special in (False, True):
+            subset = "only_H8_50" if special else "without_H8_50"
+            selected = (dict(row, split=subset) for row in tables["gt"] if row["split"] == "val"
+                        and (Path(row["image"]).stem.casefold() == "h8_50") == special)
+            tables["summary"].extend(summarize(selected))
+        fields = ("positives_mean", "target_mean_mean", "score_mean_mean",
+                  "positive_grad_abs_mean", "native_positive_grad_abs_mean")
+        tables["interactions"] = list(contrasts(tables["summary"], ("imgsz", "split", "branch", "cls", "bucket"),
+                                                dict.fromkeys(fields, "descriptive")))
     for key,rows in tables.items():
         if rows:
             sweep.write_csv(rows,out/f"{key}.csv",tuple(rows[0]))

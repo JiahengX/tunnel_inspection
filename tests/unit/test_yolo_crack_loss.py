@@ -12,16 +12,17 @@ from ultralytics.utils.loss import E2ELoss
 
 from yolo_detector.dataset_config import CLASS_NAMES, write_data_yaml
 from yolo_detector.scripts import diagnose_assigner as da, eval_resolution as res
-from yolo_detector.scripts.final_experiments import config
+from yolo_detector.scripts.final_experiments import R2, R2_W2, config
+from yolo_detector.yolo.crack_ablation import CELLS, contrasts, crack_operating_points
 from yolo_detector.yolo.crack_loss import CrackDetectionLoss, criterion_for
 from yolo_detector.yolo.trainer import YOLOTrainer
 
 NAME = "p2_mapped_crack_pos_w2"
 
 
-@pytest.fixture
-def model():
-    model = da.load_yolo(config(NAME)["model"]).model.float().eval()
+@pytest.fixture(params=[NAME, R2_W2])
+def model(request):
+    model = da.load_yolo(config(request.param)["model"]).model.float().eval()
     model.args = SimpleNamespace(**DEFAULT_CFG_DICT)
     model.names = dict(enumerate(CLASS_NAMES))
     return model
@@ -146,14 +147,15 @@ def test_amp_backward(model, device):
         assert torch.isfinite(grad).all() and grad.abs().sum() > 0
 
 
-def test_setup_save_resume_without_training(tmp_path, monkeypatch):
+@pytest.mark.parametrize("experiment", [NAME, R2_W2])
+def test_setup_save_resume_without_training(tmp_path, monkeypatch, experiment):
     import cv2
     import numpy as np
     from ultralytics.models.yolo.detect import DetectionTrainer
     from ultralytics.engine import model as engine_model
     from yolo_detector.scripts.final_experiments import checkpoint
 
-    cfg = config(NAME)
+    cfg = config(experiment)
     source = Path(os.getenv("YOLO26N_TEST_WEIGHTS", cfg["train"]["pretrained"]))
     if not source.is_file():
         pytest.skip("Official YOLO26n weights unavailable")
@@ -164,7 +166,7 @@ def test_setup_save_resume_without_training(tmp_path, monkeypatch):
         (tmp_path / f"labels/{split}/sample.txt").write_text("0 .5 .5 .3 .3")
     write_data_yaml(tmp_path)
     cfg.update(data=str(tmp_path / "data.yaml"), project=str(tmp_path))
-    cfg["train"].update(pretrained=str(source.resolve()), device="cpu", workers=0, imgsz=96, batch=1, plots=False)
+    cfg["train"].update(pretrained=str(source.resolve()), device="cpu", workers=0, batch=1, plots=False)
     path = tmp_path / "test.yaml"
     path.write_text(yaml.safe_dump(cfg))
     monkeypatch.setattr(engine_model.checks, "check_pip_update_available", lambda: None)
@@ -179,6 +181,9 @@ def test_setup_save_resume_without_training(tmp_path, monkeypatch):
         assert self.model.crack_pos_weight == self.ema.ema.crack_pos_weight == 2
         for branch in da.BRANCHES:
             assert getattr(self.model.criterion, branch).crack_pos_weight == 2
+        if experiment == R2_W2:
+            callbacks = [fn.__name__ for fn in self.callbacks["on_train_epoch_end"]]
+            assert "_write_residual_stats" in callbacks and "finish_router_epoch" in callbacks
         if not self.resume:
             self.run_callbacks("on_train_start")
             assert self.weight_mapping_report["summary"]["transferred_tensors"] == 588
@@ -197,7 +202,7 @@ def test_setup_save_resume_without_training(tmp_path, monkeypatch):
     monkeypatch.setattr(DetectionTrainer, "train", setup_only)
     with pytest.raises(SetupDone):
         YOLOTrainer(path).train()
-    info = checkpoint(SimpleNamespace(runs=tmp_path), NAME, 0)
+    info = checkpoint(SimpleNamespace(runs=tmp_path), experiment, 0)
     last = Path(info["path"]).with_name("last.pt")
     loaded = da.load_yolo(last).model
     assert loaded.crack_pos_weight == 2 and loaded.criterion is None
@@ -220,21 +225,59 @@ def test_weighted_diagnostics(tmp_path, monkeypatch):
     write_data_yaml(tmp_path)
     data = str(tmp_path/"data.yaml")
     common = ["--data", data, "--output", str(tmp_path), "--device", "cpu", "--imgsz", "128"]
-    argv = ["diagnose_assigner.py", *common, "--train-data", data]
-    wrapper = da.load_yolo(config(NAME)["model"])
-    wrapper.model.names = dict(enumerate(da.sweep.CLASS_NAMES))
-    for name in ("p2_mapped", NAME):
-        if name == NAME:
+    argv = ["diagnose_assigner.py", *common, "--train-data", data, "--models", *CELLS, "--runs", str(tmp_path)]
+    for label in CELLS:
+        name = res.MODELS[label]
+        wrapper = da.load_yolo(config(name)["model"])
+        wrapper.model.names = dict(enumerate(da.sweep.CLASS_NAMES))
+        if name in (NAME, R2_W2):
             wrapper.model.crack_pos_weight = 2.
         path = tmp_path/name/"weights/best.pt"
         path.parent.mkdir(parents=True)
         wrapper.save(path)
-        argv.extend(["--checkpoint", name, str(path)])
     monkeypatch.setattr(sys, "argv", argv)
     da.main()
-    out = res.main([*common, "--models", "p2_mapped", NAME, "--runs", str(tmp_path), "--threshold", "0.001"])
+    out = res.main([*common, "--models", *CELLS, "--runs", str(tmp_path), "--threshold", "0.001"])
     with (out/"summary.csv").open() as f:
         rows = list(csv.DictReader(f))
-    assert len(rows) == 6 and all("crack_background_fp" in r for r in rows)
+    assert len(rows) == 12 and all("crack_background_fp" in r for r in rows)
     with next(tmp_path.glob("probe-*/classification.csv")).open() as f:
         assert {r["crack_pos_weight"] for r in csv.DictReader(f)} == {"1.0", "2.0"}
+    with (out/"interactions.csv").open() as f:
+        interactions = list(csv.DictReader(f))
+    assert {r["source"] for r in interactions} == {"sweep", "budgets", "crack_budgets"}
+    assert {r["subset"] for r in interactions} == {"val", "without_H8_50", "only_H8_50"}
+    assert next(tmp_path.glob("probe-*/interactions.csv")).stat().st_size
+    from yolo_detector.scripts.final_experiments import inspect_checkpoint
+    wrong = da.load_yolo(tmp_path/"p2_mapped/weights/best.pt")
+    wrong.ckpt["train_args"] = {"imgsz": 1536}
+    with pytest.raises(ValueError, match="resolution"):
+        inspect_checkpoint(tmp_path/"best.pt", "p2_mapped", 0, config("p2_mapped"), wrong)
+    # A valid plain R2 checkpoint cannot stand in for weighted R2, nor can a weighted P2.
+    from shutil import copyfile
+    for other, error in ((R2, "Crack loss"), (NAME, "Layer count")):
+        copyfile(tmp_path/other/"weights/best.pt", tmp_path/R2_W2/"weights/best.pt")
+        with pytest.raises(ValueError, match=error):
+            res.checkpoint(SimpleNamespace(runs=tmp_path), R2_W2, 0)
+
+
+def test_r2_only_weight_changes():
+    assert config(R2_W2) == dict(config(R2), name=R2_W2, experiment=R2_W2, crack_pos_weight=2.)
+    original, weighted = [da.load_yolo(config(n)["model"]).model for n in (R2, R2_W2)]
+    assert sum(p.numel() for p in original.parameters()) == sum(p.numel() for p in weighted.parameters())
+    assert original.state_dict().keys() == weighted.state_dict().keys()
+    assert weighted.stride.tolist() == [4, 8, 16, 32]
+
+
+def test_crack_cost_and_direction():
+    # A high-scoring Water FP costs no Crack budget. The tied TP and FP cannot be split.
+    image = res.sweep.ImageDetections.from_record(dict(gt_classes=[0, 0], gt_sizes=[31, 32],
+        scores=[.99, .9, .8, .8], classes=[2, 0, 0, 0], iou=[[0, 0, .9, 0], [0, .9, 0, 0]]), .5)
+    no, one, half = crack_operating_points([image, image], .001,
+        [("crack_fp", 0), ("crack_fp", 1), ("crack_fppi", 1)])
+    for row in (no, one):
+        assert row["crack_recall"] == .5 and row["small_crack_recall"] == 0 and row["crack_fp"] == 0
+    assert half["crack_recall"] == half["small_crack_recall"] == 1 and half["crack_fp"] == 2
+    rows = [dict(model=m, cost=c, subset="val") for m, c in zip(CELLS, [4, 3, 8, 5])]
+    effect, = contrasts(rows[::-1], ("subset",), {"cost": "lower"})
+    assert effect["interaction"] == -2 and effect["direction"] == "lower"

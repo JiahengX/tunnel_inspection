@@ -180,6 +180,9 @@ class YOLOTrainer:
 
         self.model.add_callback("on_train_start", write_run_inputs)
         self.model.add_callback("on_train_end", write_final_metrics)
+        self._register_sampling_callbacks()
+
+    def _register_sampling_callbacks(self):
         layers = getattr(self.model.model, "model", ())
         if any(isinstance(layer, ResidualSnakeSFS) for layer in layers):
             self.model.add_callback("on_train_epoch_end", _write_residual_stats)
@@ -201,6 +204,11 @@ class YOLOTrainer:
         saved = load_yaml(run / "experiment.resolved.yaml")
         if saved["experiment"] != self.config["experiment"] or saved.get("crack_pos_weight") != weight:
             raise ValueError("Resume experiment does not match checkpoint")
+        if self.config["experiment"] == "r2_crack_pos_w2":
+            from yolo_detector.scripts.final_experiments import inspect_checkpoint
+            inspect_checkpoint(path, self.config["experiment"], saved["train"].get("seed", 0),
+                               self.config, wrapper)
+        self._register_sampling_callbacks()
         # Native resume loads the optimizer, EMA, epoch and scheduling state.
         # Never reapply the official initialization or overwrite its mapping report.
         return self.model.train(resume=str(path), pretrained=False, save_dir=str(run), **overrides)

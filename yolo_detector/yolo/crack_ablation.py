@@ -1,0 +1,69 @@
+"""Validation operating points and paired contrasts for R2 x Crack BCE."""
+from collections import defaultdict
+
+import numpy as np
+
+from yolo_detector.yolo.recall_sweep import CLASS_PREFIXES, score_states
+
+CELLS = ("p2_mapped", "r2", "p2_mapped_crack_pos_w2", "r2_crack_pos_w2")
+CRACK_BUDGETS = ([("crack_fppi", v) for v in (.1, .5, 1, 3, 5, 10)]
+                 + [("crack_fp", v) for v in (10, 20, 50, 100)])
+
+
+def crack_operating_points(images, floor, budgets=CRACK_BUDGETS):
+    """Maximize Crack TP under each cap. Measure small TP at that same threshold."""
+    gt = sum(int((im.gt_classes == 0).sum()) for im in images)
+    small = [(im.gt_classes == 0) & (im.gt_sizes < 32) for im in images]
+    small_gt = sum(int(mask.sum()) for mask in small)
+    best = {}
+    # Reuse the native score event sweep. Tied detections enter together.
+    for conf, predicted, correct in score_states(images, floor):
+        tp = int(correct[0])
+        fp = int(predicted[0]) - tp
+        for unit, budget in budgets:
+            cost = fp / len(images) if unit == "crack_fppi" else fp
+            if cost <= budget:
+                key = unit, budget
+                best[key] = max(best.get(key, (-1, 0, 0)), (tp, -fp, conf))
+    for (unit, budget), (tp, neg_fp, conf) in best.items():
+        small_tp = 0
+        for im, mask in zip(images, small, strict=True):
+            matched, _ = im.match(im.scores > conf, include_wrong_class=False)
+            small_tp += sum(int(mask[g]) for g in matched)
+        yield dict(budget_type=unit, budget=budget, conf=conf, crack_fp=-neg_fp,
+                   crack_fppi=-neg_fp/len(images), crack_gt=gt, crack_tp=tp,
+                   crack_recall=tp/gt if gt else None, small_crack_gt=small_gt, small_crack_tp=small_tp,
+                   small_crack_recall=small_tp/small_gt if small_gt else None)
+
+
+def contrasts(rows, keys, metrics):
+    """Raw differences. Higher/lower describes the metric, not significance."""
+    groups = defaultdict(dict)
+    for row in rows:
+        if row["model"] in CELLS:
+            groups[tuple(row[k] for k in keys)][row["model"]] = row
+    for key, group in groups.items():
+        if not all(name in group for name in CELLS):
+            continue
+        for metric, direction in metrics.items():
+            values = [group[name][metric] for name in CELLS]
+            p2, r2, p2w, r2w = values
+            interaction = None if None in values else (r2w-r2)-(p2w-p2)
+            yield dict(zip(keys, key), metric=metric, direction=direction, **dict(zip(CELLS, values)),
+                       interaction=interaction)
+
+
+def evaluation_contrasts(tables):
+    fixed = {m: "higher" for m in ("map50", "map50_95", "micro_f2", "macro_f2",
+                                     "small_crack_tp", "small_crack_recall")}
+    fixed["crack_background_fp"] = "lower"
+    for cls in CLASS_PREFIXES:
+        for metric in ("precision", "recall", "tp_count", "fp_count"):
+            fixed[f"{cls}_{metric}"] = "lower" if metric == "fp_count" else "higher"
+    for table, keys, metrics in (
+        ("sweep", ("conf",), fixed),
+        ("budgets", ("budget_type", "budget"), {"recall": "higher", "crack_recall": "higher"}),
+        ("crack_budgets", ("budget_type", "budget"), {"crack_recall": "higher", "small_crack_recall": "higher"}),
+    ):
+        for row in contrasts(tables[table], ("imgsz", "subset", *keys), metrics):
+            yield {**dict(source=table, conf=None, budget_type=None, budget=None), **row}
