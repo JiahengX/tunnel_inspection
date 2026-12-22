@@ -28,6 +28,27 @@ from yolo_detector.yolo.candidate_trace import replay
 BRANCHES = ("one2many", "one2one")
 
 
+def split_paths(args):
+    print("Reading dataset splits...", flush=True)
+    val,names = sweep._dataset_split(sweep.resolve_path(args.data),"val")
+    train,train_names = sweep._dataset_split(sweep.resolve_path(args.train_data),"train")
+    if names != train_names or names != dict(enumerate(sweep.CLASS_NAMES)):
+        raise RuntimeError("Unexpected classes")
+    if set(train) & set(val) or {x.stem for x in train} & {x.stem for x in val}:
+        raise RuntimeError("Train/val overlap")
+    print("Dataset split checks passed.", flush=True)
+    train = sorted(train)
+    rng = np.random.default_rng(args.seed)
+    train = [train[i] for i in sorted(rng.choice(len(train),min(args.train_limit,len(train)),replace=False))]
+    return {"val":val[:args.val_limit or None],"train":train}
+
+
+def gt_geometry(gt, imgsz):
+    wh = (gt[3:5] - gt[1:3]) * 960 / imgsz
+    size = float(np.sqrt(np.prod(wh)))
+    return size, "small" if size < 32 else "medium" if size < 96 else "large", float(min(wh))
+
+
 def stats(values):
     v = values.detach().float().cpu().numpy()
     return dict(mean=float(v.mean()) if v.size else None,
@@ -87,11 +108,9 @@ def rows_for(observed, raw, criterion, f, tag, tables):
         truth = gt_boxes[0,g:g+1]
         iou = box_iou(truth, pred).flatten()
         ciou = metrics.bbox_iou(truth, pred, xywh=False, CIoU=True).flatten()
-        wh = (gt[3:5]-gt[1:3]) * 960 / tag["imgsz"]
-        size = float(np.sqrt(np.prod(wh)))
+        size, bucket, short = gt_geometry(gt, tag["imgsz"])
         row = dict(**tag, gt_index=g, cls=sweep.CLASS_NAMES[cls], size_960=size,
-                   bucket="small" if size < 32 else "medium" if size < 96 else "large",
-                   short_960=float(min(wh)), candidates=int(inside.sum()),
+                   bucket=bucket, short_960=short, candidates=int(inside.sum()),
                    positives=int(positive.sum()), target_sum=float(target.sum()),
                    positive_bce=float(bce[positive,cls].sum()) / normalizer)
         for i in range(len(sizes)):
@@ -180,18 +199,7 @@ def main():
         p.error("Invalid limit, seed or resolution")
     if len({x[0] for x in args.checkpoint}) != len(args.checkpoint):
         p.error("Duplicate checkpoint label")
-    print("Reading dataset splits...", flush=True)
-    val,names = sweep._dataset_split(sweep.resolve_path(args.data),"val")
-    train,train_names = sweep._dataset_split(sweep.resolve_path(args.train_data),"train")
-    if names != train_names or names != dict(enumerate(sweep.CLASS_NAMES)):
-        raise RuntimeError("Unexpected classes")
-    if set(train) & set(val) or {x.stem for x in train} & {x.stem for x in val}:
-        raise RuntimeError("Train/val overlap")
-    print("Dataset split checks passed.", flush=True)
-    train = sorted(train)
-    rng = np.random.default_rng(args.seed)
-    train = [train[i] for i in sorted(rng.choice(len(train),min(args.train_limit,len(train)),replace=False))]
-    paths = {"val":val[:args.val_limit or None],"train":train}
+    paths = split_paths(args)
     args.output.mkdir(parents=True,exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="probe-",dir=args.output))
     tables = defaultdict(list)

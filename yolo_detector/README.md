@@ -1072,3 +1072,40 @@ python yolo_detector/scripts/eval_resolution.py --models r2 r2_p2_self_sampling 
 
 The shared-BN intervention script remains intended for the original shared-BN
 checkpoint, not the separate-BN model.
+
+## Frozen classification feature probes
+
+在仓库根目录使用 Ultralytics 8.4.101、scikit-learn ≥ 1.3。脚本默认依次读取 `outputs/yolo/runs/{p2_mapped,p2_mapped_1536}/weights/best.pt`，两个 checkpoint 各运行 960、1536 两档。仅拟合独立的 CPU 线性探针，不训练 YOLO。使用训练导出的未融合 checkpoint，推理导出模型可能已经移除 one-to-many 分支。
+
+完整 2×2 诊断使用原始 train 固定抽样 64 张和完整 val。
+
+```bash
+python -u yolo_detector/scripts/diagnose_cls_features.py \
+  --device cuda:0 --imgsz 960 1536 --seed 0 --train-limit 64 --val-limit 0 \
+  --train-data data/derived/yolo/original/data.yaml \
+  --data data/derived/yolo/augmented/data.yaml
+```
+
+快速检查只使用一个 checkpoint。小样本可能缺类，留空的指标不能解释为零分。可重复传入 `--checkpoint LABEL PATH` 指定多个文件。
+
+```bash
+python -u yolo_detector/scripts/diagnose_cls_features.py \
+  --checkpoint p2_mapped outputs/yolo/runs/p2_mapped/weights/best.pt \
+  --device cuda:0 --imgsz 960 --train-limit 4 --val-limit 2 --seed 0
+python -m pytest -q tests/unit/test_yolo_cls_features.py
+```
+
+输出在 `outputs/yolo/analysis/cls_features/probe-*/`。压缩最近一次运行的表格、说明和图像，排除原始特征、权重和数据集。
+
+```bash
+d=$(ls -td outputs/yolo/analysis/cls_features/probe-*/ | head -1) && tar -czf "${d%/}.tar.gz" -C "$d" sample_metadata.csv separability.csv linear_probe.csv distribution_shift.csv low_confidence_analysis.csv settings.json summary.md plots
+```
+
+### 样本和解释
+
+- 复用 Assigner 诊断的方形 LetterBox、FP32 eval、batch=1、原生 E2E 双分支分配和 960 等效面积平方根分桶。保留全部分配正样本（包括零软目标），以及与裂缝 GT 的 IoU ≥ 0.5 且裂缝分数 < `--low`（默认 0.01）的所有点。多重命中取最大裂缝 IoU，原分配和低分标记独立。未分配的低分命中点仅作诊断，不能当作监督正样本或背景。
+- 背景需未分配、网格中心位于有效图像且在所有 GT 框外、预测框与所有 GT 的最大 IoU < 0.1。按裂缝分数低于或达到 `--low` 分普通和高分背景，每图每分支每层每组固定种子无放回抽取至多 `--background` 个（默认 16）。这是几何近似，高分组代表相对较难的负样本。精确率和 PR-AUC 受抽样比例影响。
+- `sample_metadata.csv` 的 file 和零基 row 对应压缩 NPZ 内同一行的 neck、cls 两个向量。anchor 是分支内展平索引，local 是该层行优先索引。正样本的 confidence 和 IoU 对应原分配 GT，未分配低分点对应裂缝 GT，背景记录裂缝分数和最大 IoU。三个类别的原始 sigmoid 分数另列。
+- 每个 checkpoint、输入尺寸、分支、层及阶段单独拟合。StandardScaler 和 PCA 仅拟合训练正样本及抽样背景。Logistic Regression 仅拟合训练集对应两类，类别平衡，C=1，阈值 0.5。除全尺寸任务，还比较小裂缝与背景、小裂缝与小水渍。PR-AUC 用梯形积分。分类头原生裂缝分数的 AUC 在相同点上计算。训练指标仅作拟合内参考，验证分完整、仅 H8_50、排除 H8_50 三种。分支正样本可能不同，分支间比较要结合样本量。
+- 先读 summary.md 和 linear_probe.csv。若探针在验证集明显优于原生分数，可进一步排查分类头及监督。若训练与验证表现相差明显，结合 distribution_shift.csv 的标准化中心漂移排查分布变化。若 Neck 与 cls 的表现不同，结合 separability.csv 检查同点的类内/类间距离、余弦和 Silhouette。距离矩阵每类最多抽 512 点，PCA 图每组最多 800 点。不同通道数的绝对距离不可直接比较。
+- low_confidence_analysis.csv 对低分小裂缝逐点比较到训练裂缝和训练背景中心的距离，训练点排除自身。中心缺失时不作判断。结果是候选点级诊断，不能替代 GT 级检测评估或单独证明分配、监督的因果作用。
