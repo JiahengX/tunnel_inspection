@@ -96,3 +96,28 @@ def test_radii_at_gt_center_and_cli():
     fields = observer.fields(0, dict(imgsz=(16, 32), ori_shape=(16, 32), ratio_pad=((1, 1), (0, 0)),
                                      bboxes=torch.tensor([[8., 4., 12., 8.]])))
     assert fields["radii_px"] == [[8., 16., 24., 32.]]
+
+
+def test_small_crack_coverage_is_independent_of_one_to_one_recall():
+    # A single prediction covers two GTs, including one exactly at the IoU boundary.
+    record = dict(image="overlap", gt_sizes=[15, 24, 32], gt_classes=[0, 0, 0],
+                  scores=[.8], classes=[0], iou=[[.9], [.5], [.1]])
+    image = res.detection(record, 960, {})
+    row, _ = res.metrics([image], .15, ap=False)
+    assert row["small_crack_gt"] == row["small_crack_covered_count"] == 2
+    assert row["small_crack_any_coverage_0.5"] == 1
+    assert row["small_crack_tp"] == 1 and row["small_crack_recall"] == .5
+    assert (row["tp_count"], row["total_fp_count"], row["fn_count"]) == (1, 0, 2)
+    assert row["micro_precision"] == 1 and row["micro_recall"] == pytest.approx(1/3)
+    assert row["macro_precision"] == row["precision"] == pytest.approx(1/3)
+    assert row["macro_recall"] == row["recall"] == pytest.approx(1/9)
+    high, _ = res.metrics([image], .9, ap=False)
+    assert high["small_crack_covered_count"] == high["small_crack_any_coverage_0.5"] == 0
+    wrong = res.detection(dict(record, classes=[2]), 960, {})
+    row, _ = res.metrics([wrong], .15, ap=False)
+    assert row["small_crack_covered_count"] == 2 and row["small_crack_recall"] == 0
+    assert row["total_fp_count"] == 1 and row["background_fp_count"] == 0
+    large = res.detection(dict(record, gt_sizes=[32, 33, 34]), 960, {})
+    row, _ = res.metrics([large], .15, ap=False)
+    assert row["small_crack_gt"] == row["small_crack_covered_count"] == 0
+    assert row["small_crack_any_coverage_0.5"] is None

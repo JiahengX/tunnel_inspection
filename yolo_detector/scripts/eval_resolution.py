@@ -126,12 +126,13 @@ def metrics(images, conf, *, ap=True):
     row["crack_background_fp"] = sum(int(np.count_nonzero(
         (im.classes == 0) & (im.scores > conf) & (im.iou.max(axis=0, initial=0) < .1)
     )) for im in images)
-    row["macro_f2"] = row["f2"]
+    for metric in ("precision", "recall", "f2"):
+        row[f"macro_{metric}"] = row[metric]
     row["weighted_f2"] = float(np.dot(counts, [row[f"{p}_f2"] for p in sweep.CLASS_PREFIXES])
                                / max(1, counts.sum()))
     small = next(r for r in sizes if r["class"] == "Crack" and r["size"] == "small")
     row.update(small_crack_gt=small["gt_count"], small_crack_tp=small["tp_count"],
-               small_crack_recall=small["recall"])
+               small_crack_recall=small["recall"], small_crack_covered_count=small["covered_count"])
     # Coverage counts each GT independently (no one-to-one suppression).
     maxima = []
     for image in images:

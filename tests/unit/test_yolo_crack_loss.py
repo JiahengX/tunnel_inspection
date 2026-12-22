@@ -258,12 +258,23 @@ def test_weighted_diagnostics(tmp_path, monkeypatch):
     with (out/"main_ablation.csv").open() as f:
         chain = list(csv.DictReader(f))
     assert tuple(r["model"] for r in chain[:5]) == MAIN_CHAIN
+    assert {r["subset"] for r in chain} == {"val", "without_H8_50", "only_H8_50"}
+    assert {.01, .03, .05, .10, .15} <= {float(r["conf"]) for r in chain}
+    added = {"micro_precision", "micro_recall", "macro_precision", "macro_recall", "tp_count",
+             "total_fp_count", "fn_count", "small_crack_any_coverage_0.5", "small_crack_covered_count"}
+    added.update(f"{cls}_{metric}" for cls in res.sweep.CLASS_PREFIXES for metric in ("f1", "f2"))
+    for metric in added | {"small_crack_gt"}:
+        assert metric in chain[0] and chain[0]["delta_" + metric] == ""
     assert chain[0]["delta_micro_f2"] == ""
     assert float(chain[1]["delta_small_crack_tp"]) == float(chain[1]["small_crack_tp"]) - float(chain[0]["small_crack_tp"])
     assert any(k.startswith("recall_fppi_") for k in chain[0])
     assert any(k.startswith("small_crack_recall_crack_fppi_") for k in chain[0])
     with (out/"interactions.csv").open() as f:
         interactions = list(csv.DictReader(f))
+    directions = {r["metric"]: r["direction"] for r in interactions if r["source"] == "sweep"}
+    assert "small_crack_gt" not in directions
+    for metric in added:
+        assert directions[metric] == ("lower" if metric in {"total_fp_count", "fn_count"} else "higher")
     assert {r["source"] for r in interactions} == {"sweep", "budgets", "crack_budgets"}
     assert {r["subset"] for r in interactions} == {"val", "without_H8_50", "only_H8_50"}
     assert next(tmp_path.glob("probe-*/interactions.csv")).stat().st_size

@@ -1243,5 +1243,7 @@ tar -czf "main_ablation_$(date +%Y%m%d-%H%M%S).tar.gz" outputs/yolo/eval/main_ab
 使用完整 val、原生后处理、max_det 300、置信度下限 0.001、匹配 IoU 0.5。保留完整扫描，固定比较 0.01、0.03、0.05、0.10、0.15，不逐模型挑选阈值。分别查看 val、without_H8_50、only_H8_50。
 
 - `main_ablation.csv` 对每个分辨率、子集和阈值按上述五组顺序给出绝对值及 `delta_*`（当前减前一组，首行及未定义的差值留空）。比例差乘 100 得百分点。mAP 使用全部低阈值候选，预算指标沿用上节的 FPPI 规则，在同子集的各阈值行重复列出。实际花费及预算工作点见 `budgets.csv` 和 `crack_budgets.csv`。
+- 主表还列出 Micro 和 Macro 的 Precision、Recall，各类 F1、F2，以及全类别 `tp_count`、`total_fp_count`、`fn_count`。Macro 沿用三个类别的算术平均。全部 FP 包括背景误检和错类预测。交互表对 FP、FN 标记 lower，对 TP、Precision、Recall、F1、F2、定位覆盖率与覆盖数量标记 higher。分母 `small_crack_gt` 只在主表检查一致性，组间差值应为 0。
+- `small_crack_any_coverage_0.5` 为 `small_crack_covered_count` 除以 `small_crack_gt`。每个小裂缝 GT 只要与任意一个超过当前置信度阈值的预测框 IoU ≥ 0.5 就计一次，允许错类框和同一框覆盖多个 GT。`small_crack_recall` 仅使用同类一对一匹配的 TP。无小裂缝时两项比率及其差值留空。覆盖数量、分母和比率取自同一模型、分辨率、子集和阈值的评估结果。
 - 同时检查小裂缝召回、全部裂缝 FP 和几何背景 FP。FP 增加表示成本增加。比较无 W2 和有 W2 时 P2 到 LFP、LFP 到 R2 的变化，结合 `interactions.csv` 判断组合效果。允许指标下降，单 seed 差值仅作描述。
 - Assigner 的 `gt.csv`、`summary.csv` 和 `classification.csv` 分支统计正样本、Target Score、预测置信度和直接分类梯度。按实际 stride 标注，三尺度 baseline 的 P2 字段留空。原始训练集抽取 64 张，验证集全部使用。

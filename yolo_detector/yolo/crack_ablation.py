@@ -57,18 +57,24 @@ def contrasts(rows, keys, metrics):
 
 
 def sweep_metrics():
-    fixed = {m: "higher" for m in ("map50", "map50_95", "micro_f2", "macro_f2",
-                                     "small_crack_tp", "small_crack_recall")}
-    fixed["crack_background_fp"] = "lower"
+    fixed = dict.fromkeys((
+        "map50", "map50_95", "micro_precision", "micro_recall", "micro_f2",
+        "macro_precision", "macro_recall", "macro_f2", "tp_count",
+        "small_crack_tp", "small_crack_recall", "small_crack_any_coverage_0.5",
+        "small_crack_covered_count",
+    ), "higher")
+    fixed.update(total_fp_count="lower", fn_count="lower", crack_background_fp="lower")
+    fixed["small_crack_gt"] = "descriptive"  # Shared denominator, no optimization direction.
     for cls in CLASS_PREFIXES:
-        for metric in ("precision", "recall", "tp_count", "fp_count"):
+        for metric in ("precision", "recall", "f1", "f2", "tp_count", "fp_count"):
             fixed[f"{cls}_{metric}"] = "lower" if metric == "fp_count" else "higher"
     return fixed
 
 
 def evaluation_contrasts(tables):
+    directed = {k: v for k, v in sweep_metrics().items() if v != "descriptive"}
     for table, keys, metrics in (
-        ("sweep", ("conf",), sweep_metrics()),
+        ("sweep", ("conf",), directed),
         ("budgets", ("budget_type", "budget"), {"recall": "higher", "crack_recall": "higher"}),
         ("crack_budgets", ("budget_type", "budget"), {"crack_recall": "higher", "small_crack_recall": "higher"}),
     ):
